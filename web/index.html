@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="tidy-token" content="__TIDY_TOKEN__" />
+  <title>Steam 库管家 · Steam Tidy</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="nav-rail">
+      <div class="brand">
+        <div class="brand-logo">ST</div>
+        <div class="brand-text">
+          <div class="brand-title">Steam 库管家</div>
+          <div class="brand-sub">汉化 · 分类 · 排序</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu" id="nav-menu">
+        <button class="nav-item active" data-tab="games">
+          <span class="nav-icon">文</span>
+          <span class="nav-label">游戏名汉化</span>
+          <span class="nav-badge" id="badge-missing">0</span>
+        </button>
+        <button class="nav-item" data-tab="classify">
+          <span class="nav-icon">夹</span>
+          <span class="nav-label">分类与系列</span>
+          <span class="nav-badge" id="badge-uncat">0</span>
+        </button>
+        <button class="nav-item" data-tab="sort">
+          <span class="nav-icon">序</span>
+          <span class="nav-label">收藏夹排序</span>
+          <span class="nav-badge" id="badge-cols">0</span>
+        </button>
+        <button class="nav-item" data-tab="safety">
+          <span class="nav-icon">护</span>
+          <span class="nav-label">守护与备份</span>
+          <span class="nav-badge warn hidden" id="badge-drift">0</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="account-box">
+          <label class="field-label">Steam 账号</label>
+          <select id="account-select" class="select-sm"></select>
+        </div>
+        <div class="env-status" id="env-status">正在扫描本机 Steam ...</div>
+        <button id="btn-global-refresh" class="btn btn-ghost btn-block">重新扫描库</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-stage">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title">游戏名汉化</h1>
+          <span class="topbar-desc" id="page-desc">多源抓取中文名，写入 Steam 缓存并支持拼音排序键</span>
+        </div>
+        <div class="topbar-stats" id="topbar-stats"></div>
+      </header>
+
+      <section id="workspace" class="workspace"></section>
+    </main>
+  </div>
+
+  <!-- Slide-over Detail Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="detail-drawer" class="detail-drawer hidden" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title" id="drawer-title">游戏详情</div>
+        <div class="drawer-sub" id="drawer-sub"></div>
+      </div>
+      <button id="drawer-close" class="icon-btn" title="关闭">✕</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <!-- Background Task Modal -->
+  <div id="task-modal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title" id="task-title">正在执行任务</div>
+        <span class="pill" id="task-status-pill">进行中</span>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-bar" id="task-progress-bar"></div>
+      </div>
+      <div class="task-msg" id="task-message">准备中...</div>
+      <pre class="task-log" id="task-log"></pre>
+      <div class="modal-actions">
+        <button id="task-cancel" class="btn btn-ghost">取消任务</button>
+        <button id="task-close" class="btn btn-primary hidden">完成并关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Confirm / Input Modal -->
+  <div id="dialog-modal" class="modal-overlay hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div class="modal-title" id="dialog-title">确认操作</div>
+      </div>
+      <div class="dialog-body" id="dialog-body"></div>
+      <div class="modal-actions" id="dialog-actions"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

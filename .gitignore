@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Runtime user data & backups (keep static default dictionaries in data/)
+backups/
+data/state.json
+data/state.*.bak
+data/settings.json
+data/tidy_meta.json
+data/cli_output.txt
+data/series_rules.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
