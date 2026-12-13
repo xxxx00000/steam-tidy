@@ -1,18 +1,39 @@
-import { apiPost, esc, runTaskModal, showDialog, toast } from "./api.js";
+import { apiGet, apiPost, esc, runTaskModal, showDialog, toast } from "./api.js";
 
 const state = {
-  subTab: "series", // series | manual
-  // Series auto-grouper state
+  subTab: "series", // series | genre | studio | playstate | manual
+  // Shared scheme apply options
   scope: "all",
   ignoreHidden: true,
-  standaloneMode: "own_name",
-  seriesSuffix: "",
   autoSort: true,
   prefixStyle: "letter_numeric",
   replaceAllStatic: false,
+  // Series auto-grouper state
+  standaloneMode: "own_name",
+  singleSeriesToSeries: true,
+  seriesExclusive: true,
+  seriesSuffix: "",
   overrides: {}, // {appidStr: forcedName}
   preview: null,
   seriesSearch: "",
+  // Genre scheme state
+  genreSource: "both", // both | genres | tags
+  genreSelected: [],
+  genreExclusivePrimary: false,
+  genreExclusiveApply: false,
+  genreSearch: "",
+  genrePreview: null,
+  // Studio scheme state
+  studioRole: "publisher", // publisher | developer | both
+  studioMinCount: 2,
+  studioSelected: [],
+  studioExclusiveApply: true,
+  studioSearch: "",
+  studioPreview: null,
+  // Playstate scheme state
+  playstateSelected: [],
+  playstateExclusiveApply: false,
+  playstatePreview: null,
   // Manual classify workbench draft state
   draftCols: null, // [{id, name, clean_name, appids: [...]}]
   deletedIds: new Set(),
@@ -41,16 +62,121 @@ export function resetClassifyDraft() {
   state.deletedIds = new Set();
   state.dirty = false;
   state.preview = null;
+  state.genrePreview = null;
+  state.studioPreview = null;
+  state.playstatePreview = null;
 }
 
 async function fetchSeriesPreview() {
-  state.preview = await apiPost("/api/series/preview", {
+  state.preview = await apiPost("/api/schemes/preview", {
+    scheme: "series",
     scope: state.scope,
     ignore_hidden: state.ignoreHidden,
     standalone_mode: state.standaloneMode,
+    single_series_to_series: state.singleSeriesToSeries,
     series_suffix: state.seriesSuffix,
     overrides: state.overrides,
   });
+}
+
+async function fetchGenrePreview() {
+  state.genrePreview = await apiPost("/api/schemes/preview", {
+    scheme: "genre",
+    scope: state.scope,
+    ignore_hidden: state.ignoreHidden,
+    source: state.genreSource,
+    selected_types: state.genreSelected,
+    exclusive_primary: state.genreExclusivePrimary,
+    min_count: 1,
+  });
+}
+
+async function fetchStudioPreview() {
+  state.studioPreview = await apiPost("/api/schemes/preview", {
+    scheme: "studio",
+    scope: state.scope,
+    ignore_hidden: state.ignoreHidden,
+    role: state.studioRole,
+    min_count: state.studioMinCount,
+    selected_studios: state.studioSelected,
+    exclusive_primary: state.studioExclusiveApply,
+  });
+}
+
+async function fetchPlaystatePreview() {
+  state.playstatePreview = await apiPost("/api/schemes/preview", {
+    scheme: "playstate",
+    scope: state.scope,
+    ignore_hidden: state.ignoreHidden,
+    selected_buckets: state.playstateSelected,
+    exclusive_primary: state.playstateExclusiveApply,
+  });
+}
+
+async function openDeduplicateDialog(appState, rerender) {
+  let res;
+  try {
+    res = await apiGet("/api/collections/duplicates");
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const dups = res.duplicates || [];
+  if (!dups.length) {
+    toast("未检测到跨收藏夹重复的游戏");
+    return;
+  }
+
+  const dlg = await showDialog({
+    title: `发现 ${dups.length} 款游戏同时在多个收藏夹中`,
+    bodyHtml: `
+      <p style="margin:0 0 10px;color:var(--text-1);font-size:12.5px">
+        请为每款重复游戏选择要<strong>保留</strong>的收藏夹（已自动优选更合理的系列夹），其余收藏夹中的重复项将被移出，变空的收藏夹会自动删除。
+      </p>
+      <div class="dup-list">
+        ${dups
+          .map(
+            (d) => `
+          <div class="dup-row">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.display_name)}</div>
+              <div style="font-size:11.5px;color:var(--text-2)">当前位于 ${d.collections.length} 个收藏夹</div>
+            </div>
+            <select class="select dup-keep-sel" data-appid="${d.appid}" style="max-width:210px">
+              ${d.collections
+                .map(
+                  (c) =>
+                    `<option value="${esc(c.id)}" ${c.id === d.recommended_id ? "selected" : ""}>保留：${esc(c.clean_name)} (${c.count})</option>`
+                )
+                .join("")}
+            </select>
+          </div>`
+          )
+          .join("")}
+      </div>
+    `,
+    confirmText: "执行去重并清理空夹",
+  });
+  if (!dlg) return;
+
+  const keepMap = {};
+  dlg.querySelectorAll(".dup-keep-sel").forEach((sel) => {
+    keepMap[sel.dataset.appid] = sel.value;
+  });
+
+  try {
+    const { task_id } = await apiPost("/api/collections/deduplicate", {
+      keep_map: keepMap,
+      delete_empty: true,
+    });
+    runTaskModal("去重并清理空收藏夹", task_id, async () => {
+      resetClassifyDraft();
+      await appState.refresh();
+      rerender();
+    });
+  } catch (err) {
+    toast(err.message, "err");
+  }
 }
 
 function renderSeriesSubTab(host, appState, rerender) {
@@ -81,17 +207,23 @@ function renderSeriesSubTab(host, appState, rerender) {
         <option value="uncategorized" ${state.scope === "uncategorized" ? "selected" : ""}>仅处理未分类游戏</option>
       </select>
       <select id="sg-solo" class="select">
-        <option value="own_name" ${state.standaloneMode === "own_name" ? "selected" : ""}>单作游戏 → 以自身中文名建夹</option>
-        <option value="skip" ${state.standaloneMode === "skip" ? "selected" : ""}>仅生成多作系列夹（跳过单作）</option>
+        <option value="own_name" ${state.standaloneMode === "own_name" ? "selected" : ""}>独立游戏 → 以自身中文名建夹</option>
+        <option value="skip" ${state.standaloneMode === "skip" ? "selected" : ""}>仅生成系列收藏夹（跳过独立游戏）</option>
       </select>
       <select id="sg-suffix" class="select">
-        <option value="" ${state.seriesSuffix === "" ? "selected" : ""}>系列名不加后缀（如：生化危机）</option>
-        <option value="系列" ${state.seriesSuffix === "系列" ? "selected" : ""}>系列名加后缀（如：生化危机系列）</option>
+        <option value="" ${state.seriesSuffix === "" ? "selected" : ""}>系列名不加后缀（如：控制）</option>
+        <option value="系列" ${state.seriesSuffix === "系列" ? "selected" : ""}>系列名加后缀（如：控制系列）</option>
       </select>
+      <label class="checkbox-label" title="即使库里只有 1 款该系列游戏，只要它属于某个游戏系列，也归入系列收藏夹">
+        <input type="checkbox" id="sg-single-series" ${state.singleSeriesToSeries ? "checked" : ""} /> 单作系列也进系列夹
+      </label>
+      <label class="checkbox-label" title="每款游戏仅保留在当前分配的收藏夹中，自动从旧收藏夹移出并删除变空的旧夹（避免一游多夹）">
+        <input type="checkbox" id="sg-exclusive" ${state.seriesExclusive ? "checked" : ""} /> 互斥防重
+      </label>
       <label class="checkbox-label">
         <input type="checkbox" id="sg-ignore-hidden" ${state.ignoreHidden ? "checked" : ""} /> 忽略已隐藏
       </label>
-      <input id="sg-search" class="input" style="width:180px" placeholder="筛选预览..." value="${esc(state.seriesSearch)}" />
+      <input id="sg-search" class="input" style="width:160px" placeholder="筛选预览..." value="${esc(state.seriesSearch)}" />
       <div class="toolbar-spacer"></div>
       <label class="checkbox-label" title="应用后同时把所有收藏夹按拼音首字母排序">
         <input type="checkbox" id="sg-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
@@ -103,7 +235,7 @@ function renderSeriesSubTab(host, appState, rerender) {
         <option value="none" ${state.prefixStyle === "none" ? "selected" : ""}>纯中文原名</option>
       </select>
       <label class="checkbox-label" title="勾选后将用此方案替换掉 Steam 里原有的全部静态收藏夹（保留动态收藏集和我的最爱）">
-        <input type="checkbox" id="sg-replace" ${state.replaceAllStatic ? "checked" : ""} /> 替换旧静态收藏夹
+        <input type="checkbox" id="sg-replace" ${state.replaceAllStatic ? "checked" : ""} /> 替换全部旧静态夹
       </label>
       <button id="sg-apply" class="btn btn-primary">应用分组到 Steam (${(prev.series?.length || 0) + (prev.standalone?.length || 0)})</button>
     </div>
@@ -119,13 +251,13 @@ function renderSeriesSubTab(host, appState, rerender) {
               <button id="sg-go-translate" class="btn btn-sm btn-warn">立即一键汉化缺失游戏</button>
             </div>`
           : `<div class="banner banner-info">
-              <div>已全部采用中文命名！共识别 <strong>${st.series_count || 0}</strong> 个游戏系列（含 ${st.series_games || 0} 款游戏）与 <strong>${st.standalone_count || 0}</strong> 个独立游戏收藏夹。</div>
+              <div>共识别 <strong>${st.series_count || 0}</strong> 个游戏系列收藏夹（含 ${st.series_games || 0} 款游戏）与 <strong>${st.standalone_count || 0}</strong> 个独立游戏收藏夹。${state.seriesExclusive ? "已开启互斥防重：旧夹会自动同步移出并清理空夹。" : ""}</div>
               ${Object.keys(state.overrides).length ? `<button id="sg-reset-ov" class="btn btn-sm btn-ghost">重置手动微调</button>` : ""}
             </div>`
       }
 
       <div class="section-heading">
-        <span>同系列收藏夹（≥ 2 款游戏 · 共 ${seriesList.length} 个）</span>
+        <span>系列收藏夹（含库内单作系列 · 共 ${seriesList.length} 个）</span>
         <span style="font-size:12px;color:var(--text-2);font-weight:400">可直接编辑系列名，或点击游戏标签上的 × 将其拆出为独立游戏</span>
       </div>
       <div class="series-grid">
@@ -154,7 +286,7 @@ function renderSeriesSubTab(host, appState, rerender) {
           </div>`
                 )
                 .join("")
-            : `<div class="empty-state" style="grid-column:1/-1">未识别出同系列游戏</div>`
+            : `<div class="empty-state" style="grid-column:1/-1">未识别出系列游戏</div>`
         }
       </div>
 
@@ -163,7 +295,7 @@ function renderSeriesSubTab(host, appState, rerender) {
           ? `
         <div class="section-heading" style="margin-top:22px">
           <span>独立游戏收藏夹（以自身中文名命名 · 共 ${soloList.length} 个）</span>
-          <span style="font-size:12px;color:var(--text-2);font-weight:400">可点击“并入系列”将漏网游戏归入任意系列</span>
+          <span style="font-size:12px;color:var(--text-2);font-weight:400">可点击“并入”将漏网游戏归入任意系列</span>
         </div>
         <div class="standalone-grid">
           ${soloList
@@ -181,7 +313,6 @@ function renderSeriesSubTab(host, appState, rerender) {
     </div>
   `;
 
-  // Event bindings
   const reloadPreview = async () => {
     await fetchSeriesPreview();
     rerender();
@@ -198,6 +329,14 @@ function renderSeriesSubTab(host, appState, rerender) {
   document.getElementById("sg-suffix").onchange = (e) => {
     state.seriesSuffix = e.target.value;
     reloadPreview();
+  };
+  document.getElementById("sg-single-series").onchange = (e) => {
+    state.singleSeriesToSeries = e.target.checked;
+    reloadPreview();
+  };
+  document.getElementById("sg-exclusive").onchange = (e) => {
+    state.seriesExclusive = e.target.checked;
+    rerender();
   };
   document.getElementById("sg-ignore-hidden").onchange = (e) => {
     state.ignoreHidden = e.target.checked;
@@ -280,7 +419,7 @@ function renderSeriesSubTab(host, appState, rerender) {
         title: `将《${btn.dataset.name}》并入系列`,
         bodyHtml: `
           <label class="field-label">输入目标中文系列名称（或从下方已有系列中选择）</label>
-          <input id="merge-target-inp" class="input" style="width:100%" placeholder="例如：生化危机" />
+          <input id="merge-target-inp" class="input" style="width:100%" placeholder="例如：控制、生化危机" />
           ${
             existingNames.length
               ? `<div style="margin-top:8px"><label class="field-label">快捷选择已有系列</label>
@@ -314,7 +453,7 @@ function renderSeriesSubTab(host, appState, rerender) {
       bodyHtml: `
         <p style="margin:0;color:var(--text-1)">
           即将写入 <strong>${allGroups.length}</strong> 个收藏夹到 Steam
-          （${state.replaceAllStatic ? "替换现有静态收藏夹" : "与现有收藏夹合并"}
+          （${state.replaceAllStatic ? "替换全部旧静态收藏夹" : state.seriesExclusive ? "互斥防重模式：自动从旧夹移出并清理空夹" : "合并模式"}
           ${state.autoSort ? "，并联动按拼音首字母排序" : ""}）。<br><br>
           写入前会自动备份当前 Steam 收藏集文件，动态收藏集与“我的最爱/已隐藏”不受影响。
         </p>`,
@@ -322,9 +461,10 @@ function renderSeriesSubTab(host, appState, rerender) {
     });
     if (!dlg) return;
     try {
-      const { task_id } = await apiPost("/api/series/apply", {
+      const { task_id } = await apiPost("/api/schemes/apply", {
         groups: allGroups.map((g) => ({ name: g.name, appids: g.appids })),
         replace_all_static: state.replaceAllStatic,
+        exclusive: state.seriesExclusive,
         auto_sort: state.autoSort,
         sort_mode: "pinyin_asc",
         prefix_style: state.prefixStyle,
@@ -338,6 +478,467 @@ function renderSeriesSubTab(host, appState, rerender) {
       toast(err.message, "err");
     }
   };
+}
+
+function renderGroupPreviewCards(groups, emptyHint, rerender) {
+  if (!groups.length) {
+    return `<div class="empty-state">${esc(emptyHint)}</div>`;
+  }
+  return `
+    <div class="section-heading">
+      <span>预览收藏夹（共 ${groups.length} 个）</span>
+      <span style="font-size:12px;color:var(--text-2);font-weight:400">可修改收藏夹中文名，或点击游戏上的 × 将其从本次预览中剔除</span>
+    </div>
+    <div class="series-grid">
+      ${groups
+        .map(
+          (grp, gIdx) => `
+        <div class="series-card ${grp.needs_zh ? "needs-zh" : ""}">
+          <div class="series-card-head">
+            <input class="series-name-input scheme-grp-name" data-gidx="${gIdx}" value="${esc(grp.name)}" />
+            <span class="pill pill-accent">${grp.count} 款</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-2)">${esc(grp.reason)}</div>
+          <div class="chip-list">
+            ${grp.games
+              .slice(0, 40)
+              .map(
+                (g) => `
+              <span class="game-chip" title="${esc(g.original_name)}">
+                <span>${esc(g.display_name)}</span>
+                <button class="scheme-rem-game" data-gidx="${gIdx}" data-aid="${g.appid}" title="从此收藏夹预览移除">×</button>
+              </span>`
+              )
+              .join("")}
+            ${grp.games.length > 40 ? `<span class="pill">…其余 ${grp.games.length - 40} 款</span>` : ""}
+          </div>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function bindSchemePreviewCards(host, groups, rerender) {
+  host.querySelectorAll(".scheme-grp-name").forEach((inp) => {
+    inp.onchange = () => {
+      const grp = groups[Number(inp.dataset.gidx)];
+      const val = inp.value.trim();
+      if (grp && val) grp.name = val;
+    };
+  });
+  host.querySelectorAll(".scheme-rem-game").forEach((btn) => {
+    btn.onclick = () => {
+      const grp = groups[Number(btn.dataset.gidx)];
+      const aid = Number(btn.dataset.aid);
+      if (!grp) return;
+      grp.appids = grp.appids.filter((x) => x !== aid);
+      grp.games = grp.games.filter((g) => g.appid !== aid);
+      grp.count = grp.appids.length;
+      rerender();
+    };
+  });
+}
+
+async function applySchemeGroups(groups, { exclusive, replaceAll, autoSort, prefixStyle, label, appState, rerender }) {
+  const valid = groups.filter((g) => g.appids.length > 0 && g.name.trim());
+  if (!valid.length) {
+    toast("没有可写入的收藏夹，请先在上方选择类型/厂商或启用一键全分", "err");
+    return;
+  }
+  const dlg = await showDialog({
+    title: `确认写入「${label}」方案到 Steam`,
+    bodyHtml: `
+      <p style="margin:0;color:var(--text-1)">
+        即将写入 <strong>${valid.length}</strong> 个收藏夹到 Steam
+        （${replaceAll ? "替换全部旧静态收藏夹" : exclusive ? "互斥模式：自动将相关游戏从其他旧夹移出并清理空夹" : "追加到新收藏夹（保留已有其他收藏夹）"}
+        ${autoSort ? "，并联动首字母排序" : ""}）。
+      </p>`,
+    confirmText: "立即写入",
+  });
+  if (!dlg) return;
+  try {
+    const { task_id } = await apiPost("/api/schemes/apply", {
+      groups: valid.map((g) => ({ name: g.name, appids: g.appids })),
+      replace_all_static: replaceAll,
+      exclusive,
+      auto_sort: autoSort,
+      prefix_style: prefixStyle,
+    });
+    runTaskModal(`写入${label}收藏夹`, task_id, async () => {
+      resetClassifyDraft();
+      await appState.refresh();
+      rerender();
+    });
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function renderGenreSubTab(host, appState, rerender) {
+  const prev = state.genrePreview;
+  if (!prev) {
+    host.innerHTML = `<div class="empty-state">正在统计库内游戏类型与标签...</div>`;
+    fetchGenrePreview()
+      .then(rerender)
+      .catch((err) => {
+        host.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+      });
+    return;
+  }
+
+  const q = state.genreSearch.trim().toLowerCase();
+  const facets = (prev.available_facets || []).filter(
+    (f) => !q || f.name.toLowerCase().includes(q)
+  );
+  const groups = prev.groups || [];
+
+  host.innerHTML = `
+    <div class="toolbar">
+      <select id="gn-source" class="select">
+        <option value="both" ${state.genreSource === "both" ? "selected" : ""}>官方流派 + 中文标签</option>
+        <option value="genres" ${state.genreSource === "genres" ? "selected" : ""}>仅 Steam 官方流派</option>
+        <option value="tags" ${state.genreSource === "tags" ? "selected" : ""}>仅 Steam 商店标签</option>
+      </select>
+      <button id="gn-primary-all" class="btn ${state.genreExclusivePrimary && !state.genreSelected.length ? "btn-primary" : ""}">
+        按主类型一键全分（互斥）
+      </button>
+      <button id="gn-clear" class="btn btn-ghost">清空已选类型</button>
+      <label class="checkbox-label" title="勾选后每款游戏只保留在当前新建的类型夹中，会从其他旧夹移出">
+        <input type="checkbox" id="gn-exclusive-apply" ${state.genreExclusiveApply ? "checked" : ""} /> 互斥防重
+      </label>
+      <div class="toolbar-spacer"></div>
+      <label class="checkbox-label">
+        <input type="checkbox" id="gn-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
+      </label>
+      <button id="gn-apply" class="btn btn-primary" ${groups.length ? "" : "disabled"}>
+        写入选中类型收藏夹 (${groups.length})
+      </button>
+    </div>
+
+    <div class="scroll-area">
+      <div class="facet-panel">
+        <div class="facet-panel-head">
+          <div>
+            <strong>选择游戏类型（点击任一类型即可把同类型游戏收集进一个收藏夹，可单选或多选）</strong>
+            <span style="font-size:12px;color:var(--text-2);margin-left:8px">已选 ${state.genreSelected.length} 个类型</span>
+          </div>
+          <input id="gn-search" class="input" style="width:200px" placeholder="搜索类型（如 动作、类魂、肉鸽）..." value="${esc(state.genreSearch)}" />
+        </div>
+        <div class="facet-grid">
+          ${facets
+            .slice(0, 120)
+            .map(
+              (f) => `
+            <button class="facet-chip ${state.genreSelected.includes(f.name) ? "selected" : ""}" data-facet="${esc(f.name)}">
+              <span>${esc(f.name)}</span>
+              <span class="facet-cnt">${f.count}</span>
+            </button>`
+            )
+            .join("")}
+        </div>
+      </div>
+
+      ${renderGroupPreviewCards(
+        groups,
+        "请在上方点击一个或多个游戏类型（例如「动作」「角色扮演」「类魂」），或点击「按主类型一键全分（互斥）」生成预览。",
+        rerender
+      )}
+    </div>
+  `;
+
+  const reload = async () => {
+    await fetchGenrePreview();
+    rerender();
+  };
+
+  document.getElementById("gn-source").onchange = (e) => {
+    state.genreSource = e.target.value;
+    reload();
+  };
+  document.getElementById("gn-primary-all").onclick = () => {
+    state.genreSelected = [];
+    state.genreExclusivePrimary = true;
+    state.genreExclusiveApply = true;
+    reload();
+  };
+  document.getElementById("gn-clear").onclick = () => {
+    state.genreSelected = [];
+    state.genreExclusivePrimary = false;
+    reload();
+  };
+  document.getElementById("gn-exclusive-apply").onchange = (e) => {
+    state.genreExclusiveApply = e.target.checked;
+  };
+  document.getElementById("gn-autosort").onchange = (e) => {
+    state.autoSort = e.target.checked;
+  };
+  document.getElementById("gn-search").oninput = (e) => {
+    state.genreSearch = e.target.value;
+    rerender();
+    const el = document.getElementById("gn-search");
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  };
+
+  host.querySelectorAll("[data-facet]").forEach((btn) => {
+    btn.onclick = () => {
+      const name = btn.dataset.facet;
+      state.genreExclusivePrimary = false;
+      if (state.genreSelected.includes(name)) {
+        state.genreSelected = state.genreSelected.filter((x) => x !== name);
+      } else {
+        state.genreSelected = [...state.genreSelected, name];
+      }
+      reload();
+    };
+  });
+
+  bindSchemePreviewCards(host, groups, rerender);
+
+  document.getElementById("gn-apply").onclick = () =>
+    applySchemeGroups(groups, {
+      exclusive: state.genreExclusiveApply,
+      replaceAll: false,
+      autoSort: state.autoSort,
+      prefixStyle: state.prefixStyle,
+      label: "按游戏类型",
+      appState,
+      rerender,
+    });
+}
+
+function renderStudioSubTab(host, appState, rerender) {
+  const prev = state.studioPreview;
+  if (!prev) {
+    host.innerHTML = `<div class="empty-state">正在读取发行商与开发商信息...</div>`;
+    fetchStudioPreview()
+      .then(rerender)
+      .catch((err) => {
+        host.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+      });
+    return;
+  }
+
+  const q = state.studioSearch.trim().toLowerCase();
+  const facets = (prev.available_facets || []).filter(
+    (f) => !q || f.name.toLowerCase().includes(q)
+  );
+  const groups = prev.groups || [];
+
+  host.innerHTML = `
+    <div class="toolbar">
+      <select id="st-role" class="select">
+        <option value="publisher" ${state.studioRole === "publisher" ? "selected" : ""}>按发行商（育碧 / 卡普空 / V社等）</option>
+        <option value="developer" ${state.studioRole === "developer" ? "selected" : ""}>按开发商</option>
+        <option value="both" ${state.studioRole === "both" ? "selected" : ""}>开发商 + 发行商</option>
+      </select>
+      <select id="st-min" class="select">
+        <option value="2" ${state.studioMinCount === 2 ? "selected" : ""}>自动仅显示 ≥2 款游戏的厂商</option>
+        <option value="3" ${state.studioMinCount === 3 ? "selected" : ""}>自动仅显示 ≥3 款游戏的厂商</option>
+        <option value="1" ${state.studioMinCount === 1 ? "selected" : ""}>显示全部厂商（含 1 款）</option>
+      </select>
+      <button id="st-clear" class="btn btn-ghost">清空指定（自动全部分组）</button>
+      <label class="checkbox-label">
+        <input type="checkbox" id="st-exclusive" ${state.studioExclusiveApply ? "checked" : ""} /> 互斥防重
+      </label>
+      <div class="toolbar-spacer"></div>
+      <label class="checkbox-label">
+        <input type="checkbox" id="st-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
+      </label>
+      <button id="st-apply" class="btn btn-primary" ${groups.length ? "" : "disabled"}>
+        写入厂商收藏夹 (${groups.length})
+      </button>
+    </div>
+
+    <div class="scroll-area">
+      <div class="facet-panel">
+        <div class="facet-panel-head">
+          <div>
+            <strong>可点击指定要建夹的游戏厂商（不选则自动为所有满足数量阈值的厂商建夹）</strong>
+            <span style="font-size:12px;color:var(--text-2);margin-left:8px">
+              ${state.studioSelected.length ? `已指定 ${state.studioSelected.length} 家厂商` : "当前：自动模式"}
+            </span>
+          </div>
+          <input id="st-search" class="input" style="width:200px" placeholder="搜索厂商（育碧、卡普空、SE...）..." value="${esc(state.studioSearch)}" />
+        </div>
+        <div class="facet-grid">
+          ${facets
+            .slice(0, 100)
+            .map(
+              (f) => `
+            <button class="facet-chip ${state.studioSelected.includes(f.name) ? "selected" : ""}" data-studio="${esc(f.name)}">
+              <span>${esc(f.name)}</span>
+              <span class="facet-cnt">${f.count}</span>
+            </button>`
+            )
+            .join("")}
+        </div>
+      </div>
+
+      ${renderGroupPreviewCards(
+        groups,
+        "当前筛选下没有满足数量的厂商，可调低数量门槛或直接点击上方厂商标签。",
+        rerender
+      )}
+    </div>
+  `;
+
+  const reload = async () => {
+    await fetchStudioPreview();
+    rerender();
+  };
+
+  document.getElementById("st-role").onchange = (e) => {
+    state.studioRole = e.target.value;
+    state.studioSelected = [];
+    reload();
+  };
+  document.getElementById("st-min").onchange = (e) => {
+    state.studioMinCount = Number(e.target.value);
+    reload();
+  };
+  document.getElementById("st-clear").onclick = () => {
+    state.studioSelected = [];
+    reload();
+  };
+  document.getElementById("st-exclusive").onchange = (e) => {
+    state.studioExclusiveApply = e.target.checked;
+    reload();
+  };
+  document.getElementById("st-autosort").onchange = (e) => {
+    state.autoSort = e.target.checked;
+  };
+  document.getElementById("st-search").oninput = (e) => {
+    state.studioSearch = e.target.value;
+    rerender();
+    const el = document.getElementById("st-search");
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  };
+
+  host.querySelectorAll("[data-studio]").forEach((btn) => {
+    btn.onclick = () => {
+      const name = btn.dataset.studio;
+      if (state.studioSelected.includes(name)) {
+        state.studioSelected = state.studioSelected.filter((x) => x !== name);
+      } else {
+        state.studioSelected = [...state.studioSelected, name];
+      }
+      reload();
+    };
+  });
+
+  bindSchemePreviewCards(host, groups, rerender);
+
+  document.getElementById("st-apply").onclick = () =>
+    applySchemeGroups(groups, {
+      exclusive: state.studioExclusiveApply,
+      replaceAll: false,
+      autoSort: state.autoSort,
+      prefixStyle: state.prefixStyle,
+      label: "按游戏厂商",
+      appState,
+      rerender,
+    });
+}
+
+function renderPlaystateSubTab(host, appState, rerender) {
+  const prev = state.playstatePreview;
+  if (!prev) {
+    host.innerHTML = `<div class="empty-state">正在统计安装状态与游玩时长...</div>`;
+    fetchPlaystatePreview()
+      .then(rerender)
+      .catch((err) => {
+        host.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+      });
+    return;
+  }
+
+  const facets = prev.available_facets || [];
+  const groups = prev.groups || [];
+
+  host.innerHTML = `
+    <div class="toolbar">
+      <button id="ps-all" class="btn btn-ghost">全选全部状态</button>
+      <label class="checkbox-label">
+        <input type="checkbox" id="ps-exclusive" ${state.playstateExclusiveApply ? "checked" : ""} /> 互斥防重（已安装与时长不重复）
+      </label>
+      <div class="toolbar-spacer"></div>
+      <label class="checkbox-label">
+        <input type="checkbox" id="ps-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
+      </label>
+      <button id="ps-apply" class="btn btn-primary" ${groups.length ? "" : "disabled"}>
+        写入游玩状态收藏夹 (${groups.length})
+      </button>
+    </div>
+
+    <div class="scroll-area">
+      <div class="facet-panel">
+        <div class="facet-panel-head">
+          <strong>点击选择需要创建的游玩状态收藏夹（不选则生成全部）</strong>
+        </div>
+        <div class="facet-grid">
+          ${facets
+            .map(
+              (f) => `
+            <button class="facet-chip ${state.playstateSelected.includes(f.name) ? "selected" : ""}" data-ps="${esc(f.name)}">
+              <span>${esc(f.name)}</span>
+              <span class="facet-cnt">${f.count}</span>
+            </button>`
+            )
+            .join("")}
+        </div>
+      </div>
+
+      ${renderGroupPreviewCards(groups, "暂无符合条件的游玩状态分组", rerender)}
+    </div>
+  `;
+
+  const reload = async () => {
+    await fetchPlaystatePreview();
+    rerender();
+  };
+
+  document.getElementById("ps-all").onclick = () => {
+    state.playstateSelected = [];
+    reload();
+  };
+  document.getElementById("ps-exclusive").onchange = (e) => {
+    state.playstateExclusiveApply = e.target.checked;
+    reload();
+  };
+  document.getElementById("ps-autosort").onchange = (e) => {
+    state.autoSort = e.target.checked;
+  };
+  host.querySelectorAll("[data-ps]").forEach((btn) => {
+    btn.onclick = () => {
+      const name = btn.dataset.ps;
+      if (state.playstateSelected.includes(name)) {
+        state.playstateSelected = state.playstateSelected.filter((x) => x !== name);
+      } else {
+        state.playstateSelected = [...state.playstateSelected, name];
+      }
+      reload();
+    };
+  });
+
+  bindSchemePreviewCards(host, groups, rerender);
+
+  document.getElementById("ps-apply").onclick = () =>
+    applySchemeGroups(groups, {
+      exclusive: state.playstateExclusiveApply,
+      replaceAll: false,
+      autoSort: state.autoSort,
+      prefixStyle: state.prefixStyle,
+      label: "按游玩状态",
+      appState,
+      rerender,
+    });
 }
 
 function renderManualSubTab(host, appState, rerender) {
@@ -481,7 +1082,6 @@ function renderManualSubTab(host, appState, rerender) {
     </div>
   `;
 
-  // Sidebar click & drag-drop targets
   host.querySelectorAll("#mc-col-list .col-item").forEach((el) => {
     el.onclick = (e) => {
       if (e.target.closest(".col-mini-btn")) return;
@@ -512,7 +1112,6 @@ function renderManualSubTab(host, appState, rerender) {
     }
   });
 
-  // Rename / Delete collection
   host.querySelectorAll("[data-ren]").forEach((btn) => {
     btn.onclick = async (e) => {
       e.stopPropagation();
@@ -545,7 +1144,6 @@ function renderManualSubTab(host, appState, rerender) {
     };
   });
 
-  // New collection
   document.getElementById("mc-new").onclick = async () => {
     const dlg = await showDialog({
       title: "新建中文收藏夹",
@@ -566,7 +1164,6 @@ function renderManualSubTab(host, appState, rerender) {
     rerender();
   };
 
-  // Clean empty collections
   document.getElementById("mc-clean-empty").onclick = () => {
     const empties = draftCols.filter((c) => c.appids.length === 0);
     if (!empties.length) {
@@ -583,7 +1180,6 @@ function renderManualSubTab(host, appState, rerender) {
     rerender();
   };
 
-  // Merge two collections
   document.getElementById("mc-merge").onclick = async () => {
     if (draftCols.length < 2) {
       toast("至少需要 2 个收藏夹才能合并", "err");
@@ -619,7 +1215,6 @@ function renderManualSubTab(host, appState, rerender) {
     rerender();
   };
 
-  // Translate English collection names to Chinese
   document.getElementById("mc-zh-names").onclick = async () => {
     try {
       const { suggestions } = await apiPost("/api/collections/translate-names", {});
@@ -646,7 +1241,6 @@ function renderManualSubTab(host, appState, rerender) {
     }
   };
 
-  // Game card selection & drag
   host.querySelectorAll("#mc-games-host .game-card").forEach((card) => {
     const appid = Number(card.dataset.appid);
     card.onclick = () => {
@@ -685,7 +1279,6 @@ function renderManualSubTab(host, appState, rerender) {
     };
   }
 
-  // Floating bar actions
   const addBtn = document.getElementById("mc-add-to");
   if (addBtn) {
     addBtn.onclick = () => {
@@ -767,34 +1360,50 @@ function renderManualSubTab(host, appState, rerender) {
 }
 
 export function renderClassifyView(container, appState) {
+  const dupCount = Number(appState.data?.stats?.duplicate_games || 0);
+
   container.innerHTML = `
     <div class="toolbar" style="padding-top:9px;padding-bottom:9px">
       <div class="segmented" id="classify-subtabs">
-        <button data-sub="series" class="${state.subTab === "series" ? "active" : ""}">自动按系列 + 单作中文建夹</button>
-        <button data-sub="manual" class="${state.subTab === "manual" ? "active" : ""}">极速手动分类工作台</button>
+        <button data-sub="series" class="${state.subTab === "series" ? "active" : ""}">按系列 + 单作</button>
+        <button data-sub="genre" class="${state.subTab === "genre" ? "active" : ""}">按游戏类型</button>
+        <button data-sub="studio" class="${state.subTab === "studio" ? "active" : ""}">按游戏厂商</button>
+        <button data-sub="playstate" class="${state.subTab === "playstate" ? "active" : ""}">按游玩状态</button>
+        <button data-sub="manual" class="${state.subTab === "manual" ? "active" : ""}">极速手动拖拽</button>
       </div>
-      <span style="font-size:12px;color:var(--text-2)">
-        ${
-          state.subTab === "series"
-            ? "同系列游戏自动归入同一个中文收藏夹，单独游戏自动归入以自身中文名命名的收藏夹"
-            : "支持多选游戏直接拖拽到左侧收藏夹、合并收藏夹与一键汉化英文夹名"
-        }
-      </span>
+      <div class="toolbar-spacer"></div>
+      ${
+        dupCount > 0
+          ? `<button id="btn-dedup-cols" class="btn btn-sm btn-warn">去重清理 (${dupCount} 款重复)</button>`
+          : ""
+      }
     </div>
     <div id="classify-host" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden"></div>
   `;
 
+  const host = document.getElementById("classify-host");
+  const rerender = () => renderClassifyView(container, appState);
+
   document.querySelectorAll("#classify-subtabs button").forEach((btn) => {
     btn.onclick = () => {
       state.subTab = btn.dataset.sub;
-      renderClassifyView(container, appState);
+      rerender();
     };
   });
 
-  const host = document.getElementById("classify-host");
-  const rerender = () => renderClassifyView(container, appState);
+  const dedupBtn = document.getElementById("btn-dedup-cols");
+  if (dedupBtn) {
+    dedupBtn.onclick = () => openDeduplicateDialog(appState, rerender);
+  }
+
   if (state.subTab === "series") {
     renderSeriesSubTab(host, appState, rerender);
+  } else if (state.subTab === "genre") {
+    renderGenreSubTab(host, appState, rerender);
+  } else if (state.subTab === "studio") {
+    renderStudioSubTab(host, appState, rerender);
+  } else if (state.subTab === "playstate") {
+    renderPlaystateSubTab(host, appState, rerender);
   } else {
     renderManualSubTab(host, appState, rerender);
   }

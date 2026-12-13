@@ -71,13 +71,13 @@ def test_series_grouper_chinese_first_and_standalone_full_name():
         {"appid": 4, "name": "The Witcher 2", "original_name": "The Witcher 2", "zh_name": "巫师 2：国王刺客"},
         {"appid": 5, "name": "The Witcher 3", "original_name": "The Witcher 3: Wild Hunt", "zh_name": "巫师 3：狂猎"},
         {"appid": 6, "name": "Cyberpunk 2077", "original_name": "Cyberpunk 2077", "zh_name": "赛博朋克 2077"},
-        {"appid": 7, "name": "Elden Ring", "original_name": "ELDEN RING", "zh_name": "艾尔登法环"},
+        {"appid": 7, "name": "Balatro", "original_name": "Balatro", "zh_name": "小丑牌"},
         # Unlisted Chinese series detected dynamically
         {"appid": 8, "name": "Foo 1", "original_name": "Foo 1", "zh_name": "星际幻想 1"},
         {"appid": 9, "name": "Foo 2", "original_name": "Foo 2", "zh_name": "星际幻想 2：曙光"},
     ]
 
-    res = series_grouper.build_series_groups(games)
+    res = series_grouper.build_series_groups(games, single_series_to_series=True)
     series_by_name = {g["name"]: g for g in res["series"]}
     solo_by_name = {g["name"]: g for g in res["standalone"]}
 
@@ -87,12 +87,17 @@ def test_series_grouper_chinese_first_and_standalone_full_name():
     assert set(series_by_name["巫师"]["appids"]) == {4, 5}
     assert "星际幻想" in series_by_name
     assert set(series_by_name["星际幻想"]["appids"]) == {8, 9}
+    # Single-game series ("赛博朋克") enters series even with 1 game when single_series_to_series=True.
+    assert "赛博朋克" in series_by_name
+    assert series_by_name["赛博朋克"]["appids"] == [6]
+    # Truly standalone game keeps its full Chinese name.
+    assert "小丑牌" in solo_by_name
+    assert solo_by_name["小丑牌"]["appids"] == [7]
 
-    # Standalone games keep their full Chinese name (not truncated).
-    assert "赛博朋克 2077" in solo_by_name
-    assert solo_by_name["赛博朋克 2077"]["appids"] == [6]
-    assert "艾尔登法环" in solo_by_name
-    assert solo_by_name["艾尔登法环"]["appids"] == [7]
+    # When single_series_to_series=False, single-game curated matches stay in standalone with full name.
+    res_strict = series_grouper.build_series_groups(games, single_series_to_series=False)
+    solo_strict = {g["name"]: g for g in res_strict["standalone"]}
+    assert "赛博朋克 2077" in solo_strict
 
     # Manual override splits appid 3 out into its own name
     res2 = series_grouper.build_series_groups(games, overrides={"3": "生化危机：村庄"})
@@ -307,4 +312,109 @@ def test_appinfo_preserves_4byte_entry_terminator(tmp_path: Path):
     ai2 = AppInfo.from_bytes(rebuilt, p)
     assert ai2.get_name(12345) == "测试游戏"
     assert ai2.get_sortas(12345) == "ce shi you xi"
+
+
+def test_single_game_series_and_official_franchise():
+    games = [
+        # Single-game curated series ("控制：终极合辑" -> enters series "控制")
+        {"appid": 100, "name": "Control Ultimate Edition", "original_name": "Control Ultimate Edition", "zh_name": "控制：终极合辑", "franchises": ["Control"]},
+        # Single-game official Steam franchise NOT in curated list ("桑塔：半精灵英雄" -> "桑塔")
+        {"appid": 101, "name": "Shantae: Half-Genie Hero", "original_name": "Shantae: Half-Genie Hero", "zh_name": "桑塔：半精灵英雄", "franchises": ["Shantae"], "developers": ["WayForward"]},
+        # Standalone game not in any franchise
+        {"appid": 103, "name": "Balatro", "original_name": "Balatro", "zh_name": "小丑牌", "franchises": []},
+    ]
+    res = series_grouper.build_series_groups(games, single_series_to_series=True)
+    series_names = {g["name"]: g for g in res["series"]}
+    solo_names = {g["name"]: g for g in res["standalone"]}
+
+    assert "控制" in series_names
+    assert series_names["控制"]["appids"] == [100]
+    assert "桑塔" in series_names
+    assert series_names["桑塔"]["appids"] == [101]
+    assert "小丑牌" in solo_names
+    assert solo_names["小丑牌"]["appids"] == [103]
+
+
+def test_exclusive_merge_and_deduplication():
+    from app.server import AppBackend
+    from core import collection_schemes
+
+    dup_only_pair = [
+        {"id": "c_old_ctrl", "name": "K08. 控制：终极合辑", "clean_name": "控制：终极合辑", "appids": [870780], "pinned": False},
+        {"id": "c_keep", "name": "K07. 控制", "clean_name": "控制", "appids": [870780], "pinned": False},
+    ]
+
+    # Duplicate detection recommends "控制" over "控制：终极合辑" (shorter clean name).
+    dups = collection_schemes.find_duplicate_memberships(
+        dup_only_pair,
+        {870780: {"appid": 870780, "effective_name": "控制：终极合辑"}},
+    )
+    assert len(dups) == 1
+    assert dups[0]["appid"] == 870780
+    assert dups[0]["recommended_id"] == "c_keep"
+
+    existing_static = [
+        *dup_only_pair,
+        {"id": "c_mixed", "name": "混合夹", "clean_name": "混合夹", "appids": [870780, 999], "pinned": False},
+    ]
+    # Exclusive merge strips 870780 from c_old_ctrl (emptying & auto-deleting it) and from c_mixed (leaving 999).
+    items, auto_del = AppBackend._merge_scheme_groups(
+        existing_static,
+        groups=[{"name": "控制", "appids": [870780]}],
+        replace_all=False,
+        exclusive=True,
+    )
+    assert auto_del == {"c_old_ctrl"}
+    by_clean = {x["clean_name"]: x for x in items}
+    assert by_clean["控制"]["appids"] == [870780]
+    assert by_clean["混合夹"]["appids"] == [999]
+
+
+def test_multi_schemes_genre_studio_playstate():
+    from core import collection_schemes
+
+    games = [
+        {
+            "appid": 1, "name": "RE2", "effective_name": "生化危机 2",
+            "genres": ["动作", "冒险"], "tags": ["恐怖", "生存恐怖"],
+            "publishers": ["CAPCOM Co., Ltd."], "developers": ["CAPCOM"],
+            "installed": True, "playtime_minutes": 1500,
+        },
+        {
+            "appid": 2, "name": "MHW", "effective_name": "怪物猎人：世界",
+            "genres": ["动作", "角色扮演"], "tags": ["动作", "合作"],
+            "publishers": ["Capcom"], "developers": ["CAPCOM Co., Ltd."],
+            "installed": False, "playtime_minutes": 0,
+        },
+        {
+            "appid": 3, "name": "Portal", "effective_name": "传送门",
+            "genres": ["冒险"], "tags": ["解谜"],
+            "publishers": ["Valve"], "developers": ["Valve"],
+            "installed": True, "playtime_minutes": 90,
+        },
+    ]
+
+    # 1. Pick a single genre -> all matching games go into 1 collection
+    g_single = collection_schemes.build_genre_scheme(games, selected_types=["动作"])
+    assert len(g_single["groups"]) == 1
+    assert g_single["groups"][0]["name"] == "动作"
+    assert g_single["groups"][0]["appids"] == [1, 2]
+
+    # 2. Exclusive primary genre -> each game assigned to exactly 1 primary genre
+    g_prim = collection_schemes.build_genre_scheme(games, exclusive_primary=True)
+    all_assigned = [aid for grp in g_prim["groups"] for aid in grp["appids"]]
+    assert sorted(all_assigned) == [1, 2, 3]
+
+    # 3. Studio normalization merges CAPCOM variants into "卡普空 (Capcom)"
+    st = collection_schemes.build_studio_scheme(games, role="publisher", min_count=2)
+    assert len(st["groups"]) == 1
+    assert st["groups"][0]["name"] == "卡普空 (Capcom)"
+    assert st["groups"][0]["appids"] == [1, 2]
+
+    # 4. Playstate buckets
+    ps = collection_schemes.build_playstate_scheme(games, selected_buckets=["已安装游戏", "从未玩过 (0小时)"], exclusive_primary=True)
+    ps_map = {g["name"]: g["appids"] for g in ps["groups"]}
+    assert ps_map["已安装游戏"] == [1, 3]
+    assert ps_map["从未玩过 (0小时)"] == [2]
+
 

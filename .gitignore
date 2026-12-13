@@ -19,6 +19,7 @@ data/settings.json
 data/tidy_meta.json
 data/cli_output.txt
 data/series_rules.json
+data/provider_cache.json
 
 # OS / Editor
 .DS_Store

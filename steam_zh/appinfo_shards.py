@@ -485,6 +485,9 @@ class ShardSet:
         genres: list[int] = []
         tags: list[int] = []
         localized: dict[str, str] = {}
+        developers: list[str] = []
+        publishers: list[str] = []
+        franchises: list[str] = []
         for child in common.children():
             key = sh._key_text(child)
             if key == "name" and child.type == T_STRING:
@@ -505,14 +508,51 @@ class ShardSet:
                         localized[sh._key_text(lang)] = lang.value.decode(
                             "utf-8", "replace"
                         )
+            elif key == "associations" and child.type == T_OBJECT:
+                for item in child.children():
+                    if item.type != T_OBJECT:
+                        continue
+                    atype = ""
+                    aname = ""
+                    for sub in item.children():
+                        sk = sh._key_text(sub)
+                        if sk == "type" and sub.type == T_STRING:
+                            atype = sub.value.decode("utf-8", "replace").strip().lower()
+                        elif sk == "name" and sub.type == T_STRING:
+                            aname = sub.value.decode("utf-8", "replace").strip()
+                    if not aname:
+                        continue
+                    if atype == "developer" and aname not in developers:
+                        developers.append(aname)
+                    elif atype == "publisher" and aname not in publishers:
+                        publishers.append(aname)
+                    elif atype == "franchise" and aname not in franchises:
+                        franchises.append(aname)
         if name is None:
             return None
+        for sibling in rec.root.children():
+            if sibling.type == T_OBJECT and sh._key_text(sibling) == "extended":
+                for sub in sibling.children():
+                    if sub.type != T_STRING:
+                        continue
+                    sk = sh._key_text(sub)
+                    val = sub.value.decode("utf-8", "replace").strip()
+                    if not val:
+                        continue
+                    if sk == "developer" and val not in developers:
+                        developers.append(val)
+                    elif sk == "publisher" and val not in publishers:
+                        publishers.append(val)
+                break
         return {
             "name": name,
             "type": typ,
             "genres": genres,
             "store_tags": tags,
             "localized": localized,
+            "developers": developers,
+            "publishers": publishers,
+            "franchises": franchises,
         }
 
     @property

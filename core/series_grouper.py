@@ -200,9 +200,22 @@ DEFAULT_SERIES_RULES: dict[str, list[str]] = {
     "黑神话": ["黑神话", "black myth"],
     "死亡搁浅": ["死亡搁浅", "death stranding"],
     "对马岛之魂": ["对马岛之魂", "ghost of tsushima"],
-    "控制": ["控制", "control ultimate"],
+    "控制": ["控制", "control ultimate", "control"],
     "心灵杀手": ["心灵杀手", "alan wake"],
     "量子破碎": ["量子破碎", "quantum break"],
+    "刀塔": ["刀塔", "dota"],
+    "军团要塞": ["军团要塞", "team fortress"],
+    "狂野西部": ["狂野西部", "call of juarez"],
+    "神鬼寓言": ["神鬼寓言", "fable"],
+    "战争机器": ["战争机器", "gears of war"],
+    "血污": ["血污", "bloodstained"],
+    "铲子骑士": ["铲子骑士", "shovel knight"],
+    "蔚蓝": ["蔚蓝", "celeste"],
+    "星露谷物语": ["星露谷物语", "stardew valley"],
+    "泰拉瑞亚": ["泰拉瑞亚", "terraria"],
+    "我的世界": ["我的世界", "minecraft"],
+    "骑砍": ["骑马与砍杀", "mount & blade"],
+    "极品": ["极品飞车", "need for speed"],
 }
 
 # Generic single English words that should NOT merge unrelated games by themselves.
@@ -398,23 +411,29 @@ def build_series_groups(
     rules_path: Path | None = None,
     series_suffix: str = "",
     standalone_mode: str = "own_name",
+    single_series_to_series: bool = True,
     overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Group games into series collections (>=2 games) and standalone collections (1 game).
+    """Group games into series collections and standalone collections (1 game).
+
+    When ``single_series_to_series=True``, a game that belongs to a recognized
+    franchise (via curated series dictionary or Steam official ``franchise``
+    metadata) enters the series collection even if the user only owns 1 game
+    from that series.
 
     Args:
-        games: list of dicts with {'appid', 'name', 'zh_name', 'original_name'}.
+        games: list of dicts with {'appid', 'name', 'zh_name', 'original_name', ...}.
         rules_path: optional JSON path with additional user series rules.
-        series_suffix: optional suffix appended to multi-game series names (e.g. '系列').
+        series_suffix: optional suffix appended to series names (e.g. '系列').
         standalone_mode: 'own_name' (each standalone game gets its own collection)
-                         or 'skip' (only create collections for multi-game series).
+                         or 'skip' (only create collections for series).
+        single_series_to_series: if True, single games belonging to a franchise
+                                 enter series collections.
         overrides: optional {str(appid): forced_collection_name} manual adjustments.
     """
     rules = load_custom_rules(rules_path)
     ov = {str(k): str(v).strip() for k, v in (overrides or {}).items() if str(v or "").strip()}
 
-    # Step 1: Assign each game a candidate bucket key.
-    # Use union-find over games that share either curated series, zh root, or en root.
     n = len(games)
     parent = list(range(n))
 
@@ -431,6 +450,7 @@ def build_series_groups(
 
     meta: list[dict[str, Any]] = []
     curated_buckets: dict[str, list[int]] = defaultdict(list)
+    franchise_buckets: dict[str, list[int]] = defaultdict(list)
     zh_root_buckets: dict[str, list[int]] = defaultdict(list)
     en_root_buckets: dict[str, list[int]] = defaultdict(list)
     override_buckets: dict[str, list[int]] = defaultdict(list)
@@ -440,15 +460,37 @@ def build_series_groups(
         raw_name = str(g.get("name") or "").strip()
         orig_name = str(g.get("original_name") or raw_name).strip()
         zh_name = str(g.get("zh_name") or "").strip()
-        # Prefer zh_name; if empty and raw_name already has CJK, treat raw_name as zh.
         effective_zh = zh_name or (raw_name if has_cjk(raw_name) else "")
         display_name = effective_zh or raw_name or orig_name or f"App {appid}"
 
+        devs_pubs = {
+            str(x).strip().casefold()
+            for x in (*(g.get("developers") or []), *(g.get("publishers") or []))
+            if str(x).strip()
+        }
+        valid_franchises: list[str] = []
+        for fr in (g.get("franchises") or []):
+            fr_s = str(fr or "").strip()
+            if not fr_s:
+                continue
+            if fr_s.casefold() in devs_pubs:
+                continue
+            valid_franchises.append(fr_s)
+
         forced = ov.get(str(appid))
-        curated = None if forced else _match_curated_rule(effective_zh, orig_name or raw_name, rules)
+        curated = None
+        if not forced:
+            curated = _match_curated_rule(effective_zh, orig_name or raw_name, rules)
+            if not curated:
+                for fr_s in valid_franchises:
+                    curated = _match_curated_rule("", fr_s, rules)
+                    if curated:
+                        break
+
         zh_root = extract_series_root(effective_zh) if effective_zh else ""
         en_source = orig_name if not has_cjk(orig_name) else (raw_name if not has_cjk(raw_name) else "")
         en_root = extract_series_root(en_source) if en_source else ""
+        official_fr = valid_franchises[0] if valid_franchises else ""
 
         meta.append({
             "idx": idx,
@@ -458,6 +500,7 @@ def build_series_groups(
             "original_name": orig_name or raw_name,
             "forced": forced,
             "curated": curated,
+            "official_fr": official_fr,
             "zh_root": zh_root,
             "en_root": en_root,
         })
@@ -468,6 +511,8 @@ def build_series_groups(
         if curated:
             curated_buckets[curated].append(idx)
             continue
+        if official_fr:
+            franchise_buckets[official_fr.casefold()].append(idx)
 
         if zh_root and has_cjk(zh_root) and len(zh_root) >= 2:
             zh_root_buckets[zh_root.casefold()].append(idx)
@@ -478,7 +523,7 @@ def build_series_groups(
             if not is_too_generic and len(en_key) >= 3:
                 en_root_buckets[en_key].append(idx)
 
-    for buckets in (override_buckets, curated_buckets, zh_root_buckets, en_root_buckets):
+    for buckets in (override_buckets, curated_buckets, franchise_buckets, zh_root_buckets, en_root_buckets):
         for idxs in buckets.values():
             if len(idxs) >= 2:
                 first = idxs[0]
@@ -491,6 +536,11 @@ def build_series_groups(
 
     series_groups: list[GroupPreview] = []
     standalone_groups: list[GroupPreview] = []
+
+    def _format_series_name(base: str) -> str:
+        if series_suffix and not base.endswith(series_suffix):
+            return f"{base}{series_suffix}"
+        return base
 
     for members in clusters.values():
         members.sort(key=lambda m: sort_key_pinyin(m["display_name"]))
@@ -505,7 +555,6 @@ def build_series_groups(
         ]
         appids = [m["appid"] for m in members]
 
-        # Manual override single or multi-game
         forced_names = [m["forced"] for m in members if m["forced"]]
         if forced_names:
             cname = forced_names[0]
@@ -522,7 +571,6 @@ def build_series_groups(
             continue
 
         if len(members) >= 2:
-            # Determine best Chinese-first series name.
             curated_hits = [m["curated"] for m in members if m["curated"]]
             if curated_hits:
                 base_name = Counter(curated_hits).most_common(1)[0][0]
@@ -530,7 +578,6 @@ def build_series_groups(
             else:
                 zh_roots = [m["zh_root"] for m in members if m["zh_root"] and has_cjk(m["zh_root"])]
                 if zh_roots:
-                    # Pick most frequent Chinese root; tie-break by shortest clean root.
                     counts = Counter(zh_roots)
                     base_name = sorted(counts.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0]))[0][0]
                     reason = "中文主标题自动聚拢"
@@ -543,7 +590,7 @@ def build_series_groups(
                     )
                     reason = "英文主标题自动聚拢（建议先汉化游戏名）"
 
-            final_name = f"{base_name}{series_suffix}" if series_suffix and not base_name.endswith(series_suffix) else base_name
+            final_name = _format_series_name(base_name)
             series_groups.append(GroupPreview(
                 key=f"series:{base_name}",
                 name=final_name,
@@ -553,21 +600,50 @@ def build_series_groups(
                 appids=appids,
                 games=game_briefs,
             ))
-        else:
-            if standalone_mode == "skip":
-                continue
-            m = members[0]
-            # Standalone game gets its own full Chinese name (not truncated!).
-            full_name = m["zh_name"] or m["display_name"]
-            standalone_groups.append(GroupPreview(
-                key=f"solo:{m['appid']}",
-                name=full_name,
-                is_series=False,
-                needs_zh=not has_cjk(full_name),
-                reason="独立游戏（以游戏自身名称命名）" if has_cjk(full_name) else "独立游戏（尚未汉化，建议先一键汉化）",
+            continue
+
+        # Single-game cluster
+        m = members[0]
+        if single_series_to_series and (m["curated"] or m["official_fr"]):
+            if m["curated"]:
+                base_name = m["curated"]
+                reason = "系列游戏（库内 1 款，归入系列夹）"
+            else:
+                fr_curated = _match_curated_rule("", m["official_fr"], rules)
+                if fr_curated:
+                    base_name = fr_curated
+                elif m["zh_root"] and has_cjk(m["zh_root"]) and len(m["zh_root"]) >= 2:
+                    base_name = m["zh_root"]
+                else:
+                    base_name = m["official_fr"]
+                reason = "Steam 官方系列（库内 1 款，归入系列夹）"
+
+            final_name = _format_series_name(base_name)
+            series_groups.append(GroupPreview(
+                key=f"series:{base_name}",
+                name=final_name,
+                is_series=True,
+                needs_zh=not has_cjk(final_name),
+                reason=reason,
                 appids=appids,
                 games=game_briefs,
             ))
+            continue
+
+        if standalone_mode == "skip":
+            continue
+        full_name = m["zh_name"] or m["display_name"]
+        cleaned = clean_title_editions(full_name)
+        solo_name = cleaned if len(cleaned) >= 2 else full_name
+        standalone_groups.append(GroupPreview(
+            key=f"solo:{m['appid']}",
+            name=solo_name,
+            is_series=False,
+            needs_zh=not has_cjk(solo_name),
+            reason="独立游戏（以游戏自身名称命名）" if has_cjk(solo_name) else "独立游戏（尚未汉化，建议先一键汉化）",
+            appids=appids,
+            games=game_briefs,
+        ))
 
     series_groups.sort(key=lambda g: sort_key_pinyin(g.name))
     standalone_groups.sort(key=lambda g: sort_key_pinyin(g.name))

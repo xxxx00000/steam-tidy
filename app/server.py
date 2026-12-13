@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from core import (
     collection_manager,
+    collection_schemes,
     collection_sorter,
     cover_resolver,
     pinyin_util,
@@ -152,7 +153,11 @@ class AppBackend:
             "drifted": g.appid in drifted_set,
             "playtime_minutes": int(pt.get("playtime_minutes", 0)),
             "last_played": int(pt.get("last_played", 0)),
-            "tags": list(g.tag_names[:8]),
+            "genres": list(g.genre_names_zh),
+            "tags": list(g.tag_names[:12]),
+            "developers": list(g.developers),
+            "publishers": list(g.publishers),
+            "franchises": list(g.franchises),
             "collections": col_map.get(g.appid, []),
             "description": str(g.description or ""),
         }
@@ -208,6 +213,10 @@ class AppBackend:
             ]
             games_out.sort(key=lambda x: pinyin_util.sort_key_pinyin(x["effective_name"]))
 
+            dups = collection_schemes.find_duplicate_memberships(
+                snap["static"],
+                {g["appid"]: g for g in games_out},
+            )
             settings = ctx.state.to_settings()
             return {
                 "ok": True,
@@ -241,6 +250,7 @@ class AppBackend:
                     "drifted_games": len(drifted_set),
                     "static_collections": len(snap["static"]),
                     "uncategorized_games": sum(1 for g in games_out if not g["collections"] and not g["hidden"]),
+                    "duplicate_games": len(dups),
                 },
             }
 
@@ -444,7 +454,49 @@ class AppBackend:
 
         return self._spawn_task("apply_names", runner)
 
-    # ------------------------------------------------------- series grouper
+    # ------------------------------------------------- series & multi-schemes
+    def _candidate_games_for_scheme(
+        self,
+        ctx: service.Context,
+        snap: dict[str, Any],
+        *,
+        scope: str = "all",
+        ignore_hidden: bool = True,
+    ) -> list[dict[str, Any]]:
+        categorized_ids: set[int] = set()
+        for col in snap["static"]:
+            categorized_ids.update(col["appids"])
+        hidden_ids = set(snap["hidden"])
+
+        candidates: list[dict[str, Any]] = []
+        for g in ctx.games:
+            rec = ctx.state.get_app(g.appid)
+            if rec.get("skipped"):
+                continue
+            if ignore_hidden and g.appid in hidden_ids:
+                continue
+            if scope == "uncategorized" and g.appid in categorized_ids:
+                continue
+            pt = self._playtimes.get(g.appid, {})
+            zh = str(rec.get("zh_name") or "").strip()
+            orig = str(rec.get("orig_name") or g.original_name or g.name).strip()
+            effective = zh or (g.name if pinyin_util.has_cjk(g.name) else orig or g.name)
+            candidates.append({
+                "appid": g.appid,
+                "name": g.name,
+                "original_name": orig,
+                "zh_name": zh,
+                "effective_name": effective,
+                "genres": list(g.genre_names_zh),
+                "tags": list(g.tag_names),
+                "developers": list(g.developers),
+                "publishers": list(g.publishers),
+                "franchises": list(g.franchises),
+                "installed": bool(g.installed),
+                "playtime_minutes": int(pt.get("playtime_minutes", 0)),
+            })
+        return candidates
+
     def preview_series_groups(self, body: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             ctx = self._require_ctx()
@@ -455,41 +507,136 @@ class AppBackend:
             ignore_hidden = bool(body.get("ignore_hidden", True))
             series_suffix = str(body.get("series_suffix") or "")
             standalone_mode = str(body.get("standalone_mode") or "own_name")
+            single_series_to_series = bool(body.get("single_series_to_series", True))
             overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
 
-            categorized_ids: set[int] = set()
-            for col in snap["static"]:
-                categorized_ids.update(col["appids"])
-            hidden_ids = set(snap["hidden"])
-
-            candidates: list[dict[str, Any]] = []
-            for g in ctx.games:
-                rec = ctx.state.get_app(g.appid)
-                if rec.get("skipped"):
-                    continue
-                if ignore_hidden and g.appid in hidden_ids:
-                    continue
-                if scope == "uncategorized" and g.appid in categorized_ids:
-                    continue
-                candidates.append({
-                    "appid": g.appid,
-                    "name": g.name,
-                    "original_name": str(rec.get("orig_name") or g.original_name or g.name),
-                    "zh_name": str(rec.get("zh_name") or ""),
-                })
-
+            candidates = self._candidate_games_for_scheme(
+                ctx, snap, scope=scope, ignore_hidden=ignore_hidden
+            )
             rules_path = paths.data_dir() / "series_rules.json"
             return series_grouper.build_series_groups(
                 candidates,
                 rules_path=rules_path,
                 series_suffix=series_suffix,
                 standalone_mode=standalone_mode,
+                single_series_to_series=single_series_to_series,
                 overrides=overrides,
             )
+
+    def preview_scheme(self, body: dict[str, Any]) -> dict[str, Any]:
+        scheme = str(body.get("scheme") or "series")
+        if scheme == "series":
+            return self.preview_series_groups(body)
+
+        with self._lock:
+            ctx = self._require_ctx()
+            meta = collection_manager.load_tidy_meta()
+            snap = collection_manager.read_collections_snapshot(ctx.env.namespace_file, meta)
+            scope = str(body.get("scope") or "all")
+            ignore_hidden = bool(body.get("ignore_hidden", True))
+            candidates = self._candidate_games_for_scheme(
+                ctx, snap, scope=scope, ignore_hidden=ignore_hidden
+            )
+
+            if scheme == "genre":
+                return collection_schemes.build_genre_scheme(
+                    candidates,
+                    selected_types=body.get("selected_types") or [],
+                    source=str(body.get("source") or "both"),
+                    exclusive_primary=bool(body.get("exclusive_primary", False)),
+                    min_count=int(body.get("min_count") or 1),
+                )
+            if scheme == "studio":
+                return collection_schemes.build_studio_scheme(
+                    candidates,
+                    role=str(body.get("role") or "publisher"),
+                    selected_studios=body.get("selected_studios") or [],
+                    min_count=int(body.get("min_count") or 2),
+                    exclusive_primary=bool(body.get("exclusive_primary", True)),
+                )
+            if scheme == "playstate":
+                return collection_schemes.build_playstate_scheme(
+                    candidates,
+                    selected_buckets=body.get("selected_buckets") or [],
+                    exclusive_primary=bool(body.get("exclusive_primary", True)),
+                )
+            raise ValueError(f"不支持的分类方案: {scheme}")
+
+    @staticmethod
+    def _merge_scheme_groups(
+        existing_static: list[dict[str, Any]],
+        groups: list[dict[str, Any]],
+        *,
+        replace_all: bool,
+        exclusive: bool,
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """Merge desired scheme groups onto existing static collections.
+
+        When ``exclusive=True`` and ``replace_all=False``, incoming appids are
+        removed from all other existing static collections, and any existing
+        collection that becomes empty is scheduled for deletion.
+        """
+        merged: dict[str, dict[str, Any]] = {}
+        originally_nonempty: set[str] = set()
+        if not replace_all:
+            for col in existing_static:
+                cname = col["clean_name"]
+                aids = list(col["appids"])
+                if aids:
+                    originally_nonempty.add(str(col["id"]))
+                merged[cname.casefold()] = {
+                    "id": col["id"],
+                    "name": col["name"],
+                    "clean_name": cname,
+                    "appids": aids,
+                    "pinned": bool(col["pinned"]),
+                }
+
+        incoming_map: dict[str, set[int]] = {}
+        incoming_all: set[int] = set()
+        for idx, grp in enumerate(groups):
+            raw_name = str(grp.get("name") or "").strip()
+            if not raw_name:
+                continue
+            clean = collection_sorter.strip_sort_prefix(raw_name) or raw_name
+            appids = sorted({int(x) for x in (grp.get("appids") or []) if str(x).isdigit() and int(x) > 0})
+            if not appids:
+                continue
+            key = clean.casefold()
+            incoming_all.update(appids)
+            incoming_map.setdefault(key, set()).update(appids)
+            if key in merged:
+                merged[key]["appids"] = sorted(set(merged[key]["appids"]) | set(appids))
+            else:
+                merged[key] = {
+                    "id": f"__new_{idx}",
+                    "name": clean,
+                    "clean_name": clean,
+                    "appids": appids,
+                    "pinned": False,
+                }
+
+        auto_delete_ids: set[str] = set()
+        if exclusive and not replace_all and incoming_all:
+            kept_items: list[dict[str, Any]] = []
+            for key, item in merged.items():
+                allowed_for_this = incoming_map.get(key, set())
+                to_strip = incoming_all - allowed_for_this
+                if to_strip:
+                    item["appids"] = [aid for aid in item["appids"] if aid not in to_strip]
+                cid = str(item["id"])
+                if not item["appids"] and cid in originally_nonempty and key not in incoming_map:
+                    auto_delete_ids.add(cid)
+                    continue
+                kept_items.append(item)
+            return kept_items, auto_delete_ids
+
+        return list(merged.values()), auto_delete_ids
 
     def start_apply_series_groups(self, body: dict[str, Any]) -> str:
         groups = body.get("groups") or []
         replace_all = bool(body.get("replace_all_static", False))
+        exclusive = bool(body.get("exclusive", True))
         auto_sort = bool(body.get("auto_sort", True))
         sort_mode = str(body.get("sort_mode") or "pinyin_asc")
         prefix_style = str(body.get("prefix_style") or "letter_numeric")
@@ -503,41 +650,13 @@ class AppBackend:
                 snap = collection_manager.read_collections_snapshot(ctx.env.namespace_file, meta)
 
             do_restart = bool(settings.get("restart_steam", True)) if restart is None else bool(restart)
+            items, auto_delete_ids = self._merge_scheme_groups(
+                snap["static"],
+                groups,
+                replace_all=replace_all,
+                exclusive=exclusive,
+            )
 
-            # Merge desired groups onto existing static collections unless replace_all is checked.
-            merged: dict[str, dict[str, Any]] = {}
-            if not replace_all:
-                for col in snap["static"]:
-                    cname = col["clean_name"]
-                    merged[cname.casefold()] = {
-                        "id": col["id"],
-                        "name": col["name"],
-                        "clean_name": cname,
-                        "appids": list(col["appids"]),
-                        "pinned": bool(col["pinned"]),
-                    }
-
-            for idx, grp in enumerate(groups):
-                raw_name = str(grp.get("name") or "").strip()
-                if not raw_name:
-                    continue
-                clean = collection_sorter.strip_sort_prefix(raw_name) or raw_name
-                appids = sorted({int(x) for x in (grp.get("appids") or []) if str(x).isdigit() and int(x) > 0})
-                if not appids:
-                    continue
-                key = clean.casefold()
-                if key in merged:
-                    merged[key]["appids"] = sorted(set(merged[key]["appids"]) | set(appids))
-                else:
-                    merged[key] = {
-                        "id": f"__new_{idx}",
-                        "name": clean,
-                        "clean_name": clean,
-                        "appids": appids,
-                        "pinned": False,
-                    }
-
-            items = list(merged.values())
             if auto_sort and items:
                 preview = collection_sorter.sort_collections(
                     [{"id": x["id"], "name": x["clean_name"], "count": len(x["appids"]), "pinned": x["pinned"]} for x in items],
@@ -569,10 +688,15 @@ class AppBackend:
                 ]
                 meta_updates = None
 
-            task.append_log(f"正在写入 {len(desired)} 个收藏夹到 Steam ...")
+            task.append_log(
+                f"正在写入 {len(desired)} 个收藏夹到 Steam"
+                + (f"（自动清理 {len(auto_delete_ids)} 个空旧夹）" if auto_delete_ids else "")
+                + " ..."
+            )
             res = collection_manager.apply_collection_batch(
                 ctx,
                 desired,
+                delete_ids=auto_delete_ids,
                 replace_all_static=replace_all,
                 meta_updates=meta_updates,
                 restart=do_restart,
@@ -585,6 +709,77 @@ class AppBackend:
             return res.to_dict()
 
         return self._spawn_task("apply_series", runner)
+
+    def get_duplicate_memberships(self) -> dict[str, Any]:
+        with self._lock:
+            ctx = self._require_ctx()
+            meta = collection_manager.load_tidy_meta()
+            snap = collection_manager.read_collections_snapshot(ctx.env.namespace_file, meta)
+            games_map = {}
+            for g in ctx.games:
+                rec = ctx.state.get_app(g.appid)
+                zh = str(rec.get("zh_name") or "").strip()
+                orig = str(rec.get("orig_name") or g.original_name or g.name).strip()
+                effective = zh or (g.name if pinyin_util.has_cjk(g.name) else orig or g.name)
+                games_map[g.appid] = {
+                    "appid": g.appid,
+                    "name": g.name,
+                    "zh_name": zh,
+                    "effective_name": effective,
+                }
+            dups = collection_schemes.find_duplicate_memberships(snap["static"], games_map)
+            return {"duplicates": dups, "count": len(dups)}
+
+    def start_deduplicate_collections(self, body: dict[str, Any]) -> str:
+        keep_map_in = body.get("keep_map") if isinstance(body.get("keep_map"), dict) else {}
+        delete_empty = bool(body.get("delete_empty", True))
+        restart = body.get("restart")
+
+        def runner(task: TaskState, _cancel: threading.Event):
+            with self._lock:
+                ctx = self._require_ctx()
+                settings = ctx.state.to_settings()
+                meta = collection_manager.load_tidy_meta()
+                snap = collection_manager.read_collections_snapshot(ctx.env.namespace_file, meta)
+
+            do_restart = bool(settings.get("restart_steam", True)) if restart is None else bool(restart)
+            dups = self.get_duplicate_memberships()["duplicates"]
+            keep_by_app = {d["appid"]: d["recommended_id"] for d in dups}
+            for k, v in keep_map_in.items():
+                if str(k).isdigit() and str(v).strip():
+                    keep_by_app[int(k)] = str(v).strip()
+
+            desired: list[dict[str, Any]] = []
+            delete_ids: set[str] = set()
+            for col in snap["static"]:
+                cid = str(col["id"])
+                new_aids = [
+                    aid for aid in col["appids"]
+                    if aid not in keep_by_app or keep_by_app[aid] == cid
+                ]
+                if not new_aids and delete_empty and col["appids"]:
+                    delete_ids.add(cid)
+                else:
+                    desired.append({
+                        "id": cid,
+                        "name": col["name"],
+                        "clean_name": col["clean_name"],
+                        "appids": new_aids,
+                    })
+
+            task.append_log(f"正在去重 {len(keep_by_app)} 款重复游戏，清理 {len(delete_ids)} 个空收藏夹 ...")
+            res = collection_manager.apply_collection_batch(
+                ctx,
+                desired,
+                delete_ids=delete_ids,
+                restart=do_restart,
+                log=task.append_log,
+            )
+            self.reload()
+            task.append_log(f"去重完成：更新 {res.updated} 个收藏夹，删除 {res.deleted} 个空收藏夹")
+            return res.to_dict()
+
+        return self._spawn_task("deduplicate", runner)
 
     # --------------------------------------------------------- collections
     def start_apply_collections(self, body: dict[str, Any]) -> str:
@@ -1085,6 +1280,12 @@ def create_server(backend: AppBackend, *, host: str = "127.0.0.1", port: int = 0
                     self._send_json(backend.export_profile())
                     return
 
+                if path == "/api/collections/duplicates":
+                    if not self._check_token():
+                        return
+                    self._send_json(backend.get_duplicate_memberships())
+                    return
+
                 # Static assets under web/
                 rel = path.lstrip("/")
                 target = (WEB_DIR / rel).resolve()
@@ -1145,8 +1346,17 @@ def create_server(backend: AppBackend, *, host: str = "127.0.0.1", port: int = 0
                 if path == "/api/series/apply":
                     self._send_json({"task_id": backend.start_apply_series_groups(body)})
                     return
+                if path == "/api/schemes/preview":
+                    self._send_json(backend.preview_scheme(body))
+                    return
+                if path == "/api/schemes/apply":
+                    self._send_json({"task_id": backend.start_apply_series_groups(body)})
+                    return
                 if path == "/api/collections/apply":
                     self._send_json({"task_id": backend.start_apply_collections(body)})
+                    return
+                if path == "/api/collections/deduplicate":
+                    self._send_json({"task_id": backend.start_deduplicate_collections(body)})
                     return
                 if path == "/api/collections/translate-names":
                     self._send_json(backend.suggest_zh_collections())

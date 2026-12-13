@@ -74,8 +74,12 @@ class GameInfo:
     name: str
     type: str
     genres: list[int] = field(default_factory=list)
+    genre_names_zh: list[str] = field(default_factory=list)
     tags: list[int] = field(default_factory=list)
     tag_names: list[str] = field(default_factory=list)
+    developers: list[str] = field(default_factory=list)
+    publishers: list[str] = field(default_factory=list)
+    franchises: list[str] = field(default_factory=list)
     localized: dict[str, str] = field(default_factory=dict)
     description: str = ""
     description_source: str = ""
@@ -129,6 +133,7 @@ def scan(
     installed = steamenv.installed_apps(env.root)
     owned = steamenv.owned_appids(env)
     tag_map = steamenv.tag_names(env)
+    gmap = genre_names()
     desc_cache = descriptions.load_cache()
     fallback = fallback_tag_names()
     for tid, name in fallback.items():
@@ -156,6 +161,9 @@ def scan(
 
     out: list[GameInfo] = []
     for appid in candidate_ids:
+        developers: list[str] = []
+        publishers: list[str] = []
+        franchises: list[str] = []
         if shards is not None:
             fields = shards.common_fields(appid)
             if not fields:
@@ -165,6 +173,9 @@ def scan(
             genre_ids = fields["genres"]
             tag_ids = fields["store_tags"]
             localized = fields["localized"]
+            developers = list(fields.get("developers") or [])
+            publishers = list(fields.get("publishers") or [])
+            franchises = list(fields.get("franchises") or [])
         else:
             assert ai is not None
             entry = ai.entry(appid)
@@ -177,6 +188,7 @@ def scan(
             type_node = None
             genres_node = None
             tags_node = None
+            assoc_node = None
             for child in common.children():
                 key = ai.key_text(child)
                 if key == "name":
@@ -187,6 +199,8 @@ def scan(
                     genres_node = child
                 elif key == "store_tags":
                     tags_node = child
+                elif key == "associations":
+                    assoc_node = child
             if name_node is None or name_node.type != appinfo.T_STRING:
                 continue
             name = name_node.value.decode("utf-8", "replace")
@@ -206,6 +220,40 @@ def scan(
                 else []
             )
             localized = ai.get_localized(appid) or {}
+            if assoc_node is not None and assoc_node.type == appinfo.T_OBJECT:
+                for item in assoc_node.children():
+                    if item.type != appinfo.T_OBJECT:
+                        continue
+                    atype = ""
+                    aname = ""
+                    for sub in item.children():
+                        sk = ai.key_text(sub)
+                        if sk == "type" and sub.type == appinfo.T_STRING:
+                            atype = sub.value.decode("utf-8", "replace").strip().lower()
+                        elif sk == "name" and sub.type == appinfo.T_STRING:
+                            aname = sub.value.decode("utf-8", "replace").strip()
+                    if not aname:
+                        continue
+                    if atype == "developer" and aname not in developers:
+                        developers.append(aname)
+                    elif atype == "publisher" and aname not in publishers:
+                        publishers.append(aname)
+                    elif atype == "franchise" and aname not in franchises:
+                        franchises.append(aname)
+            for sibling in entry.root.children():
+                if sibling.type == appinfo.T_OBJECT and ai.key_text(sibling) == "extended":
+                    for sub in sibling.children():
+                        if sub.type != appinfo.T_STRING:
+                            continue
+                        sk = ai.key_text(sub)
+                        val = sub.value.decode("utf-8", "replace").strip()
+                        if not val:
+                            continue
+                        if sk == "developer" and val not in developers:
+                            developers.append(val)
+                        elif sk == "publisher" and val not in publishers:
+                            publishers.append(val)
+                    break
 
         if typ.lower() not in wanted_types:
             continue
@@ -216,8 +264,12 @@ def scan(
                 name=name,
                 type=typ,
                 genres=genre_ids,
+                genre_names_zh=[gmap[g] for g in genre_ids if g in gmap],
                 tags=tag_ids,
                 tag_names=[tag_map[t] for t in tag_ids if t in tag_map],
+                developers=developers,
+                publishers=publishers,
+                franchises=franchises,
                 localized=localized,
                 description=desc_cache.get(str(appid), ""),
                 description_source="steam" if str(appid) in desc_cache else "",
