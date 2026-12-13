@@ -430,6 +430,7 @@ class AppBackend:
                 progress=task.append_log,
                 log=task.append_log,
                 write_sortas=do_sortas,
+                should_stop=_cancel.is_set,
             )
             self.reload()
             return {

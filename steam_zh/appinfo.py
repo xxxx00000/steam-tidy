@@ -238,6 +238,7 @@ class AppInfo:
         entries: list[Entry],
         string_table_raw: bytes,
         keys: list[str],
+        entry_pad: bytes = b"",
     ):
         self.path = Path(path)
         self.magic = magic
@@ -245,6 +246,7 @@ class AppInfo:
         self.entries = entries
         self.string_table_raw = string_table_raw
         self.keys = keys
+        self.entry_pad = entry_pad
         self._key_index: dict[str, int] = {}
         for i, k in enumerate(keys):
             self._key_index.setdefault(k, i)
@@ -311,11 +313,9 @@ class AppInfo:
             )
             off += ENTRY_HEADER_SIZE + vdf_len
 
-        if off != string_table_off:
-            # Steam pads the entry area with zeroes in some builds.
-            pad = data[off:string_table_off]
-            if pad.strip(b"\x00"):
-                raise AppInfoError("entry area does not end at string table")
+        pad = data[off:string_table_off]
+        if pad.strip(b"\x00"):
+            raise AppInfoError("entry area does not end at string table")
 
         table = data[string_table_off:]
         if len(table) < 4:
@@ -330,7 +330,7 @@ class AppInfo:
             keys.append(table[pos:end].decode("utf-8", "replace"))
             pos = end + 1
 
-        obj = cls(path, magic, universe, entries, table, keys)
+        obj = cls(path, magic, universe, entries, table, keys, entry_pad=pad)
         if verify:
             obj.validate_roundtrip()
         return obj
@@ -508,10 +508,11 @@ class AppInfo:
                 + vdf
             )
             entry_blobs.append(blob)
-        new_table_off = HEADER_SIZE + sum(len(b) for b in entry_blobs)
+        new_table_off = HEADER_SIZE + sum(len(b) for b in entry_blobs) + len(self.entry_pad)
         out = (
             struct.pack("<IIQ", self.magic, self.universe, new_table_off)
             + b"".join(entry_blobs)
+            + self.entry_pad
             + self.string_table_raw
         )
         # Extra safety: the result must parse and every appid must be unchanged.

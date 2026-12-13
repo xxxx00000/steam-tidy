@@ -473,6 +473,7 @@ def apply_changes(
     log: Callable[[str], None] | None = None,
     mode: str = "both",
     write_sortas: bool = False,
+    should_stop: Callable[[], bool] | None = None,
 ) -> ApplyResult:
     if mode not in APPLY_MODES:
         raise ValueError(f"unknown apply mode: {mode}")
@@ -620,6 +621,7 @@ def apply_changes(
                 env, state, names, result, log,
                 restart=restart, written_kind=cache_info.kind,
                 backup_dir=result.backup,
+                should_stop=should_stop,
             )
 
     return result
@@ -629,11 +631,16 @@ def _wait_for_cache(
     env: steamenv.SteamEnv,
     log: Callable[[str], None] | None,
     budget: float,
+    should_stop: Callable[[], bool] | None = None,
 ) -> "cache.CacheNames | None":
     """Wait until Steam has a readable appinfo cache again, logging progress."""
     started = time.time()
     last_note = 0.0
     while time.time() - started < budget:
+        if should_stop and should_stop():
+            if log:
+                log("已取消等待 appinfo 缓存")
+            return None
         info = cache.AppInfoCache.detect(env, wait=0.0)
         if info.exists:
             try:
@@ -691,6 +698,7 @@ def _reconcile_after_restart(
     backup_dir: Path | None = None,
     budget: float = 240.0,
     confirm_wait: float = 5.0,
+    should_stop: Callable[[], bool] | None = None,
 ) -> None:
     """After Steam starts, check the final cache and repair what Steam dropped.
 
@@ -699,7 +707,7 @@ def _reconcile_after_restart(
     from Steam's CDN.  Instead of guessing at timers we wait for the cache to
     settle, compare every planned name, and only then report a result.
     """
-    view = _wait_for_cache(env, log, budget)
+    view = _wait_for_cache(env, log, budget, should_stop=should_stop)
     if view is None:
         result.cache_missing_after_restart = True
         result.warnings.append(

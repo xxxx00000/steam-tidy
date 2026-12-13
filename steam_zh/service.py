@@ -371,6 +371,7 @@ def do_apply(
     log: Callable[[str], None] | None = None,
     mode: str = "both",
     write_sortas: bool = False,
+    should_stop: Callable[[], bool] | None = None,
 ) -> apply.ApplyResult:
     return apply.apply_changes(
         ctx.env,
@@ -383,15 +384,16 @@ def do_apply(
         log=log,
         mode=mode,
         write_sortas=write_sortas,
+        should_stop=should_stop,
     )
 
 
 def do_apply_names(ctx: Context, selected: set[int] | None, restart: bool,
                    lock_appinfo: bool, progress=None, log=None,
-                   write_sortas: bool = False):
+                   write_sortas: bool = False, should_stop=None):
     return do_apply(
         ctx, selected, restart, lock_appinfo, progress, log,
-        mode="names", write_sortas=write_sortas,
+        mode="names", write_sortas=write_sortas, should_stop=should_stop,
     )
 
 

@@ -226,3 +226,53 @@ def test_http_server_requires_token():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_appinfo_preserves_4byte_entry_terminator(tmp_path: Path):
+    import hashlib
+    import struct
+    from steam_zh.appinfo import AppInfo, ENTRY_META_SIZE, HEADER_SIZE, MAGIC_V29
+
+    # Minimal valid v29 appinfo.vdf with 1 entry + 4-byte 0x00000000 terminator + string table.
+    keys = ["appinfo", "common", "name", "sortas"]
+    str_table = struct.pack("<I", len(keys)) + b"".join(k.encode() + b"\x00" for k in keys)
+    # VDF: T_OBJECT(0) key=0("appinfo") -> T_OBJECT(0) key=1("common") -> T_STRING(1) key=2("name") "Test\0" -> END(8) END(8) END(8)
+    vdf = (
+        b"\x00" + struct.pack("<I", 0)
+        + b"\x00" + struct.pack("<I", 1)
+        + b"\x01" + struct.pack("<I", 2) + b"Test\x00"
+        + b"\x08\x08\x08"
+    )
+    size = ENTRY_META_SIZE + len(vdf)
+    sha = hashlib.sha1(vdf).digest()
+    entry = (
+        struct.pack("<IIII", 12345, size, 2, 1700000000)
+        + b"\x00" * 8
+        + b"\x00" * 20
+        + struct.pack("<I", 1)
+        + sha
+        + vdf
+    )
+    pad = b"\x00\x00\x00\x00"
+    table_off = HEADER_SIZE + len(entry) + len(pad)
+    raw = struct.pack("<IIQ", MAGIC_V29, 1, table_off) + entry + pad + str_table
+
+    p = tmp_path / "appinfo.vdf"
+    p.write_bytes(raw)
+
+    ai = AppInfo.load(p)
+    assert ai.entry_pad == pad
+    assert ai.build() == raw
+
+    ai.set_name(12345, "测试游戏")
+    ai.set_sortas(12345, "ce shi you xi")
+    rebuilt = ai.build()
+    # Verify terminator is still present right before string_table_off.
+    _, _, new_off = struct.unpack_from("<IIQ", rebuilt, 0)
+    assert rebuilt[new_off - 4:new_off] == b"\x00\x00\x00\x00"
+    assert rebuilt[new_off:] == str_table
+
+    ai2 = AppInfo.from_bytes(rebuilt, p)
+    assert ai2.get_name(12345) == "测试游戏"
+    assert ai2.get_sortas(12345) == "ce shi you xi"
+
