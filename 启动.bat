@@ -1,5 +1,8 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
-python run.py
-if errorlevel 1 pause
+where pythonw >nul 2>&1
+if %errorlevel%==0 (
+  start "" pythonw run.pyw
+) else (
+  start "" /min python run.py
+)

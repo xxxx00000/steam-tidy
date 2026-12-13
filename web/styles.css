@@ -104,6 +104,15 @@ input, textarea, select, pre, code {
   box-shadow: 0 4px 14px rgba(46, 163, 235, 0.32);
 }
 
+.brand-logo-img {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  object-fit: cover;
+  display: block;
+  box-shadow: 0 4px 14px rgba(46, 163, 235, 0.28);
+}
+
 .brand-title {
   font-weight: 700;
   font-size: 15px;
@@ -903,12 +912,12 @@ input, textarea, select, pre, code {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 980px;
+  max-width: 1080px;
 }
 
 .sort-row {
   display: grid;
-  grid-template-columns: 28px 34px 1fr 24px 1fr 72px 76px;
+  grid-template-columns: 24px 30px minmax(140px, 1fr) 20px minmax(150px, 1fr) 108px 66px 60px;
   align-items: center;
   gap: 10px;
   padding: 9px 12px;

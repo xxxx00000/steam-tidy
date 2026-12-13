@@ -36,6 +36,7 @@ python -m PyInstaller `
     --name "Steam库管家" `
     @iconArg `
     --add-data "web;web" `
+    --add-data "assets;assets" `
     --add-data "$stageData;data" `
     --collect-all webview `
     --collect-all clr_loader `

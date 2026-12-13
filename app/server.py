@@ -645,18 +645,83 @@ class AppBackend:
             return {"suggestions": suggestions}
 
     # -------------------------------------------------------------- sorting
+    @staticmethod
+    def _compose_sort_collections(
+        snap: dict[str, Any],
+        body: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """Combine existing static collections with draft delete/game-edit/new changes."""
+        delete_ids = {str(x) for x in (body.get("delete_ids") or []) if str(x).strip()}
+        raw_overrides = body.get("appids_overrides")
+        appids_overrides: dict[str, list[int]] = {}
+        if isinstance(raw_overrides, dict):
+            for cid, aids in raw_overrides.items():
+                if isinstance(aids, list):
+                    appids_overrides[str(cid)] = sorted({
+                        int(x) for x in aids if str(x).isdigit() and int(x) > 0
+                    })
+
+        working: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for col in snap["static"]:
+            cid = str(col["id"])
+            if cid in delete_ids:
+                continue
+            appids = appids_overrides.get(cid, list(col["appids"]))
+            working.append({
+                "id": cid,
+                "name": col["name"],
+                "clean_name": col["clean_name"],
+                "appids": appids,
+                "count": len(appids),
+                "pinned": bool(col.get("pinned")),
+                "games_changed": cid in appids_overrides,
+                "is_new": False,
+            })
+            seen_ids.add(cid)
+
+        for nc in (body.get("new_collections") or []):
+            if not isinstance(nc, dict):
+                continue
+            cid = str(nc.get("id") or "").strip()
+            name = str(nc.get("name") or "").strip()
+            if not cid or not name or cid in delete_ids or cid in seen_ids:
+                continue
+            raw_aids = appids_overrides.get(cid, nc.get("appids") or [])
+            appids = sorted({int(x) for x in raw_aids if str(x).isdigit() and int(x) > 0})
+            clean = str(nc.get("clean_name") or name).strip()
+            working.append({
+                "id": cid,
+                "name": name,
+                "clean_name": clean,
+                "appids": appids,
+                "count": len(appids),
+                "pinned": bool(nc.get("pinned")),
+                "games_changed": True,
+                "is_new": True,
+            })
+            seen_ids.add(cid)
+
+        return working, delete_ids
+
     def preview_sort(self, body: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             ctx = self._require_ctx()
             meta = collection_manager.load_tidy_meta()
             snap = collection_manager.read_collections_snapshot(ctx.env.namespace_file, meta)
-            items = body.get("collections") if isinstance(body.get("collections"), list) else snap["static"]
+            if isinstance(body.get("collections"), list):
+                items = body["collections"]
+            else:
+                items, _del = self._compose_sort_collections(snap, body)
             mode = str(body.get("mode") or meta.get("sort_mode") or "pinyin_asc")
             prefix_style = str(body.get("prefix_style") or meta.get("prefix_style") or "letter_numeric")
             pinned_ids = set(body.get("pinned_ids") if body.get("pinned_ids") is not None else (meta.get("pinned_ids") or []))
             custom_order = list(body.get("custom_order") if body.get("custom_order") is not None else (meta.get("custom_order") or []))
             english_first = bool(body.get("english_first", False))
             saved_clean = dict(meta.get("clean_names") or {})
+            for col in items:
+                if col.get("is_new") and col.get("clean_name"):
+                    saved_clean[str(col["id"])] = str(col["clean_name"])
             if isinstance(body.get("clean_overrides"), dict):
                 saved_clean.update({str(k): str(v) for k, v in body["clean_overrides"].items()})
 
@@ -669,8 +734,17 @@ class AppBackend:
                 saved_clean=saved_clean,
                 english_first=english_first,
             )
+            by_id = {str(c["id"]): c for c in items}
+            out_items: list[dict[str, Any]] = []
+            for p in preview:
+                d = p.to_dict()
+                src = by_id.get(p.id, {})
+                d["appids"] = list(src.get("appids") or [])
+                d["games_changed"] = bool(src.get("games_changed", False))
+                d["is_new"] = bool(src.get("is_new", False))
+                out_items.append(d)
             return {
-                "items": [p.to_dict() for p in preview],
+                "items": out_items,
                 "changed_count": sum(1 for p in preview if p.changed),
             }
 
@@ -691,11 +765,15 @@ class AppBackend:
                 snap = collection_manager.read_collections_snapshot(ctx.env.namespace_file, meta)
 
             do_restart = bool(settings.get("restart_steam", True)) if restart is None else bool(restart)
+            items, delete_ids = self._compose_sort_collections(snap, body)
             saved_clean = dict(meta.get("clean_names") or {})
+            for col in items:
+                if col.get("is_new") and col.get("clean_name"):
+                    saved_clean[str(col["id"])] = str(col["clean_name"])
             saved_clean.update({str(k): str(v) for k, v in clean_overrides.items()})
 
             preview = collection_sorter.sort_collections(
-                snap["static"],
+                items,
                 mode=mode,
                 prefix_style=prefix_style,
                 pinned_ids=set(pinned_ids),
@@ -703,10 +781,10 @@ class AppBackend:
                 saved_clean=saved_clean,
                 english_first=english_first,
             )
-            by_id = {c["id"]: c for c in snap["static"]}
+            by_id = {str(c["id"]): c for c in items}
             desired = [
                 {
-                    "id": p.id,
+                    "id": "" if by_id[p.id].get("is_new") or p.id.startswith("__new_") else p.id,
                     "name": p.new_name,
                     "clean_name": p.clean_name,
                     "appids": by_id[p.id]["appids"],
@@ -714,21 +792,28 @@ class AppBackend:
                 for p in preview
                 if p.id in by_id
             ]
-            task.append_log(f"正在按 {mode} / {prefix_style} 重排 {len(desired)} 个收藏夹 ...")
+            clean_pins = [x for x in pinned_ids if x not in delete_ids and not x.startswith("__new_")]
+            clean_order = [p.id for p in preview if p.id not in delete_ids and not p.id.startswith("__new_")]
+            task.append_log(
+                f"正在同步 {len(desired)} 个收藏夹（删除 {len(delete_ids)} 个，模式 {mode} / {prefix_style}）..."
+            )
             res = collection_manager.apply_collection_batch(
                 ctx,
                 desired,
+                delete_ids=delete_ids,
                 meta_updates={
                     "sort_mode": mode,
                     "prefix_style": prefix_style,
-                    "pinned_ids": pinned_ids,
-                    "custom_order": [p.id for p in preview],
+                    "pinned_ids": clean_pins,
+                    "custom_order": clean_order,
                 },
                 restart=do_restart,
                 log=task.append_log,
             )
             self.reload()
-            task.append_log(f"收藏夹排序完成：已更新 {res.updated} 个，未变化 {res.unchanged} 个")
+            task.append_log(
+                f"收藏夹同步完成：新建 {res.created}，更新 {res.updated}，删除 {res.deleted}，未变化 {res.unchanged}"
+            )
             return res.to_dict()
 
         return self._spawn_task("apply_sort", runner)
@@ -736,18 +821,6 @@ class AppBackend:
     # -------------------------------------------------------------- safety
     def safety_status(self) -> dict[str, Any]:
         with self._lock:
-            ctx = self._require_ctx()
-            drift = guard.scan_drift(ctx.env, ctx.state)
-            drifted_items = []
-            for appid, cur_name in sorted(drift.drifted.items()):
-                rec = ctx.state.get_app(appid)
-                drifted_items.append({
-                    "appid": appid,
-                    "expected_zh": str(rec.get("zh_name") or ""),
-                    "current_name": cur_name,
-                    "refreshed": appid in drift.refreshed_drifted,
-                })
-            locked, total = guard.lock_state(ctx.env)
             backups = []
             if apply.BACKUP_ROOT.is_dir():
                 for d in sorted(apply.BACKUP_ROOT.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -764,6 +837,26 @@ class AppBackend:
                     })
                     if len(backups) >= 20:
                         break
+            if self._ctx is None:
+                return {
+                    "drifted": [],
+                    "drift_summary": self._last_error or "未检测到 Steam 缓存（可先从下方备份恢复）",
+                    "locked_files": 0,
+                    "total_cache_files": 0,
+                    "backups": backups,
+                }
+            ctx = self._ctx
+            drift = guard.scan_drift(ctx.env, ctx.state)
+            drifted_items = []
+            for appid, cur_name in sorted(drift.drifted.items()):
+                rec = ctx.state.get_app(appid)
+                drifted_items.append({
+                    "appid": appid,
+                    "expected_zh": str(rec.get("zh_name") or ""),
+                    "current_name": cur_name,
+                    "refreshed": appid in drift.refreshed_drifted,
+                })
+            locked, total = guard.lock_state(ctx.env)
             return {
                 "drifted": drifted_items,
                 "drift_summary": drift.summary(),
@@ -934,6 +1027,14 @@ def create_server(backend: AppBackend, *, host: str = "127.0.0.1", port: int = 0
                     idx = (WEB_DIR / "index.html").read_text(encoding="utf-8")
                     idx = idx.replace("__TIDY_TOKEN__", token)
                     self._send_bytes(idx.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+                    return
+
+                if path == "/favicon.ico":
+                    ico = paths.resource_dir() / "assets" / "icon.ico"
+                    if not ico.is_file():
+                        self.send_error(404)
+                        return
+                    self._send_bytes(ico.read_bytes(), "image/x-icon", "public, max-age=86400")
                     return
 
                 if path.startswith("/api/cover/"):

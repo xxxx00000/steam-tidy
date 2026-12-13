@@ -2,16 +2,34 @@
 
 from __future__ import annotations
 
+import ctypes
 import threading
 import webbrowser
 
 from app.server import AppBackend, create_server
+from steam_zh import paths
 
 
 APP_TITLE = "Steam 库管家 · Steam Tidy"
+APP_USER_MODEL_ID = "SteamTidy.Desktop.App"
+
+
+def _set_windows_app_id() -> None:
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
+
+
+def _resolve_icon_path() -> str | None:
+    icon_path = paths.resource_dir() / "assets" / "icon.ico"
+    if icon_path.is_file():
+        return str(icon_path)
+    return None
 
 
 def launch(*, browser_only: bool = False, port: int = 0) -> int:
+    _set_windows_app_id()
     backend = AppBackend()
     server, _token = create_server(backend, host="127.0.0.1", port=port)
     actual_port = server.server_address[1]
@@ -32,7 +50,11 @@ def launch(*, browser_only: bool = False, port: int = 0) -> int:
                 min_size=(1060, 680),
                 background_color="#0e141b",
             )
-            webview.start(gui="edgechromium", debug=False)
+            webview.start(
+                gui="edgechromium",
+                debug=False,
+                icon=_resolve_icon_path(),
+            )
             server.shutdown()
             return 0
         except Exception as exc:

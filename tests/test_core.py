@@ -223,9 +223,41 @@ def test_http_server_requires_token():
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
             assert data["ok"] is True
+
+        # /favicon.ico -> 200 (icon.ico present)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/favicon.ico", timeout=5) as ico_resp:
+            assert ico_resp.status == 200
+            assert len(ico_resp.read()) > 100
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_compose_sort_collections_edit_delete_create():
+    from app.server import AppBackend
+
+    snap = {
+        "static": [
+            {"id": "c1", "name": "生化危机", "clean_name": "生化危机", "appids": [1, 2], "count": 2, "pinned": False},
+            {"id": "c2", "name": "待删夹", "clean_name": "待删夹", "appids": [3], "count": 1, "pinned": False},
+        ]
+    }
+    body = {
+        "delete_ids": ["c2"],
+        "appids_overrides": {"c1": [1, 2, 99]},
+        "new_collections": [
+            {"id": "__new_1", "name": "新建中文夹", "clean_name": "新建中文夹", "appids": [10, 20]},
+        ],
+    }
+    working, deleted = AppBackend._compose_sort_collections(snap, body)
+    assert deleted == {"c2"}
+    assert [w["id"] for w in working] == ["c1", "__new_1"]
+    assert working[0]["appids"] == [1, 2, 99]
+    assert working[0]["count"] == 3
+    assert working[0]["games_changed"] is True
+    assert working[1]["is_new"] is True
+    assert working[1]["appids"] == [10, 20]
+    assert working[1]["count"] == 2
 
 
 def test_appinfo_preserves_4byte_entry_terminator(tmp_path: Path):
