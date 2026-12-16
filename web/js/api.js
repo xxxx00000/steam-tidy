@@ -1,5 +1,7 @@
 // API client, background task runner modal, modal dialogs, and toast helpers.
 
+import { icon } from "./icons.js";
+
 const TOKEN = document.querySelector('meta[name="tidy-token"]')?.content || "";
 
 export function esc(str) {
@@ -10,11 +12,30 @@ export function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
+export function skeletonCards(count = 8) {
+  return `<div class="skeleton-grid">${Array.from({ length: count })
+    .map(
+      () => `
+    <div class="skeleton-card">
+      <div class="skeleton-thumb"></div>
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line short"></div>
+    </div>`
+    )
+    .join("")}</div>`;
+}
+
+export function skeletonRows(count = 6) {
+  return `<div class="skeleton-list">${Array.from({ length: count })
+    .map(() => `<div class="skeleton-row"></div>`)
+    .join("")}</div>`;
+}
+
 export function toast(message, type = "ok") {
   const box = document.getElementById("toast-container");
   const el = document.createElement("div");
   el.className = `toast ${type}`;
-  el.textContent = message;
+  el.innerHTML = `${icon(type === "err" ? "alertCircle" : "check", 15)}<span>${esc(message)}</span>`;
   box.appendChild(el);
   setTimeout(() => {
     el.style.opacity = "0";

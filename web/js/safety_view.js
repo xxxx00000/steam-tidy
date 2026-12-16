@@ -1,12 +1,18 @@
-import { apiGet, apiPost, esc, runTaskModal, showDialog, toast } from "./api.js";
+import { apiGet, apiPost, esc, runTaskModal, showDialog, skeletonRows, toast } from "./api.js";
+import { icon } from "./icons.js";
 
 export async function renderSafetyView(container, appState) {
-  container.innerHTML = `<div class="empty-state">正在读取安全守护与备份信息...</div>`;
+  container.innerHTML = skeletonRows(5);
   let status;
   try {
     status = await apiGet("/api/safety/status");
   } catch (err) {
-    container.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">${icon("alertCircle", 20)}</div>
+        <h3 class="empty-state-title">读取安全守护状态失败</h3>
+        <p class="empty-state-desc">${esc(err.message)}</p>
+      </div>`;
     return;
   }
 
@@ -33,20 +39,23 @@ export async function renderSafetyView(container, appState) {
             </div>
             <div class="kv-k">覆盖检测</div><div>${esc(status.drift_summary || "正常")}</div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button id="sf-lock" class="btn btn-sm btn-success">开启只读锁定</button>
-            <button id="sf-unlock" class="btn btn-sm btn-ghost">解除只读锁定</button>
+          <div class="inline-row" style="flex-wrap:wrap">
+            <button id="sf-lock" class="btn btn-sm btn-success">${icon("lock", 13)}<span>开启只读锁定</span></button>
+            <button id="sf-unlock" class="btn btn-sm btn-ghost">${icon("unlock", 13)}<span>解除只读锁定</span></button>
             <button id="sf-repair" class="btn btn-sm btn-primary" ${drifted.length ? "" : "disabled"}>
-              一键补写被覆盖名称 (${drifted.length})
+              ${icon("refreshCw", 13)}
+              <span class="tabular">补写被覆盖名称 (${drifted.length})</span>
             </button>
           </div>
           ${
             drifted.length
-              ? `<div style="max-height:170px;overflow-y:auto;border:1px solid var(--border);border-radius:7px;padding:8px;font-size:12px">
+              ? `<div class="drift-list">
                   ${drifted
                     .map(
-                      (d) => `<div style="padding:3px 0;border-bottom:1px solid var(--border)">
-                        <strong>${esc(d.expected_zh)}</strong> ← <span style="color:var(--text-2)">${esc(d.current_name)}</span>
+                      (d) => `<div class="drift-row">
+                        <strong>${esc(d.expected_zh)}</strong>
+                        <span class="muted">${icon("arrowLeft", 12)}</span>
+                        <span class="muted">${esc(d.current_name)}</span>
                       </div>`
                     )
                     .join("")}
@@ -59,59 +68,61 @@ export async function renderSafetyView(container, appState) {
         <div class="panel-card">
           <h3>环境设置与方案迁移</h3>
           <div>
-            <label class="field-label">Steam 安装目录</label>
-            <div style="display:flex;gap:8px">
-              <input id="sf-steam-root" class="input" style="flex:1" value="${esc(env.steam_root || "")}" />
+            <label class="field-label" for="sf-steam-root">Steam 安装目录</label>
+            <div class="inline-row">
+              <input id="sf-steam-root" class="input flex-1" value="${esc(env.steam_root || "")}" />
               <button id="sf-save-root" class="btn btn-sm">切换</button>
             </div>
           </div>
           <div>
-            <label class="field-label">网络代理（可选，如 http://127.0.0.1:7890，抓取慢时使用）</label>
-            <div style="display:flex;gap:8px">
-              <input id="sf-proxy" class="input" style="flex:1" value="${esc(settings.proxy || "")}" placeholder="留空直连" />
+            <label class="field-label" for="sf-proxy">网络代理（可选，如 http://127.0.0.1:7890，抓取慢时使用）</label>
+            <div class="inline-row">
+              <input id="sf-proxy" class="input flex-1" value="${esc(settings.proxy || "")}" placeholder="留空直连" />
               <button id="sf-save-proxy" class="btn btn-sm">保存</button>
             </div>
           </div>
           <label class="checkbox-label">
             <input type="checkbox" id="sf-all-known" ${settings.all_known ? "checked" : ""} /> 扫描本地缓存中全部已知游戏（含家庭共享）
           </label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border)">
-            <button id="sf-export" class="btn btn-sm">导出中文译名与收藏夹方案 (.json)</button>
-            <button id="sf-import" class="btn btn-sm btn-ghost">导入方案 (.json)</button>
+          <div class="divider-top">
+            <button id="sf-export" class="btn btn-sm">${icon("download", 13)}<span>导出中文译名与方案 (.json)</span></button>
+            <button id="sf-import" class="btn btn-sm btn-ghost">${icon("upload", 13)}<span>导入方案 (.json)</span></button>
             <input type="file" id="sf-import-file" accept=".json" class="hidden" />
           </div>
         </div>
 
         <!-- Backups -->
-        <div class="panel-card" style="grid-column:1/-1">
+        <div class="panel-card panel-card-wide">
           <h3>历史自动备份（每次写入 Steam 前自动创建）</h3>
           ${
             backups.length
               ? `
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>备份名称</th>
-                  <th>类型</th>
-                  <th>时间</th>
-                  <th style="width:110px">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${backups
-                  .map(
-                    (b) => `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
                   <tr>
-                    <td style="font-weight:600">${esc(b.name)}</td>
-                    <td><span class="pill">${b.kind === "full" ? "完整备份" : b.kind === "collections" ? "收藏夹备份" : "游戏名缓存"}</span></td>
-                    <td style="color:var(--text-2)">${new Date(b.mtime * 1000).toLocaleString()}</td>
-                    <td><button class="btn btn-sm btn-warn sf-restore-btn" data-bname="${esc(b.name)}">恢复此备份</button></td>
-                  </tr>`
-                  )
-                  .join("")}
-              </tbody>
-            </table>`
-              : `<div style="color:var(--text-2)">暂无历史备份（首次写入 Steam 后会自动生成）。</div>`
+                    <th>备份名称</th>
+                    <th>类型</th>
+                    <th>时间</th>
+                    <th style="width:120px">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${backups
+                    .map(
+                      (b) => `
+                    <tr>
+                      <td class="row-title mono">${esc(b.name)}</td>
+                      <td><span class="pill">${b.kind === "full" ? "完整备份" : b.kind === "collections" ? "收藏夹备份" : "游戏名缓存"}</span></td>
+                      <td class="row-sub">${new Date(b.mtime * 1000).toLocaleString()}</td>
+                      <td><button class="btn btn-sm btn-warn sf-restore-btn" data-bname="${esc(b.name)}">${icon("rotateCcw", 13)}<span>恢复备份</span></button></td>
+                    </tr>`
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+              : `<div class="muted">暂无历史备份（首次写入 Steam 后会自动生成）。</div>`
           }
         </div>
       </div>
@@ -207,7 +218,7 @@ export async function renderSafetyView(container, appState) {
       const name = btn.dataset.bname;
       const dlg = await showDialog({
         title: `确认恢复备份 ${name}`,
-        bodyHtml: `<p style="margin:0;color:var(--text-1)">将用该备份还原 Steam 缓存或收藏集，恢复前会自动为当前状态再做一次备份。</p>`,
+        bodyHtml: `<p>将用该备份还原 Steam 缓存或收藏集，恢复前会自动为当前状态再做一次备份。</p>`,
         confirmText: "确认恢复",
         danger: true,
       });

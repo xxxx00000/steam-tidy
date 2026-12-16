@@ -1,4 +1,5 @@
 import { apiGet, apiPost, closeDrawer, esc, openDrawer, runTaskModal, showDialog, toast } from "./api.js";
+import { icon } from "./icons.js";
 
 const state = {
   search: "",
@@ -45,12 +46,13 @@ function sourceBadge(g) {
 
 function coverHtml(g) {
   const initials = esc((g.effective_name || "?").slice(0, 2).toUpperCase());
+  const isSel = state.selected.has(g.appid);
   return `
     <div class="cover-box">
       <img src="/api/cover/${g.appid}" loading="lazy" alt=""
            onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
       <div class="cover-fallback" style="display:none">${initials}</div>
-      <div class="card-check" data-check="${g.appid}">${state.selected.has(g.appid) ? "✓" : ""}</div>
+      <div class="card-check" data-check="${g.appid}" title="选择此游戏">${isSel ? icon("check", 13) : ""}</div>
       <div class="cover-badges">${sourceBadge(g)}</div>
     </div>
   `;
@@ -72,41 +74,41 @@ function renderDrawerContent(info, appState) {
         .map(
           (c, i) => `
         <div class="cand-item" data-cand-idx="${i}">
-          <div>
-            <div style="font-weight:600">${esc(c.name || "")}</div>
-            <div style="font-size:11.5px;color:var(--text-2)">
-              ${esc(SOURCE_LABELS[c.source] || c.source || "")} · 置信度 ${Math.round((Number(c.confidence || 0)) * 100)}%
+          <div class="flex-1">
+            <div class="cand-main">${esc(c.name || "")}</div>
+            <div class="cand-meta">
+              ${esc(SOURCE_LABELS[c.source] || c.source || "")} · 置信度 ${Math.round(Number(c.confidence || 0) * 100)}%
             </div>
           </div>
           <button class="btn btn-sm btn-ghost">选用</button>
         </div>`
         )
         .join("")
-    : `<div style="color:var(--text-2);font-size:12.5px">暂无已缓存参考源，可点击下方按钮联网拉取多源候选。</div>`;
+    : `<div class="muted">暂无已缓存参考源，可点击上方按钮联网拉取多源候选。</div>`;
 
   openDrawer(
     info.zh_name || info.name,
     `AppID: ${info.appid} · 原名: ${info.original_name}`,
     `
-      <div style="border-radius:8px;overflow:hidden;border:1px solid var(--border);height:140px;background:var(--bg-2)">
-        <img src="/api/cover/${info.appid}" style="width:100%;height:100%;object-fit:cover"
+      <div class="drawer-cover">
+        <img src="/api/cover/${info.appid}" alt=""
              onerror="this.parentElement.style.display='none'" />
       </div>
       <div>
-        <label class="field-label">自定义中文游戏名（保存后自动锁定）</label>
-        <div style="display:flex;gap:8px">
-          <input id="drawer-zh-input" class="input" style="flex:1" value="${esc(info.zh_name || "")}" placeholder="输入中文名称..." />
+        <label class="field-label" for="drawer-zh-input">自定义中文游戏名（保存后自动锁定）</label>
+        <div class="inline-row">
+          <input id="drawer-zh-input" class="input flex-1" value="${esc(info.zh_name || "")}" placeholder="输入中文名称..." />
           <button id="drawer-save-btn" class="btn btn-primary">保存</button>
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button id="drawer-fetch-btn" class="btn btn-sm">联网抓取多源候选</button>
-        <button id="drawer-unlock-btn" class="btn btn-sm btn-ghost">${info.locked ? "解除锁定" : "锁定当前名"}</button>
+      <div class="inline-row" style="flex-wrap:wrap">
+        <button id="drawer-fetch-btn" class="btn btn-sm">${icon("refreshCw", 14)}<span>联网抓取多源候选</span></button>
+        <button id="drawer-unlock-btn" class="btn btn-sm btn-ghost">${icon(info.locked ? "unlock" : "lock", 14)}<span>${info.locked ? "解除锁定" : "锁定当前名"}</span></button>
         <button id="drawer-skip-btn" class="btn btn-sm btn-ghost">${info.skipped ? "取消跳过" : "跳过此游戏"}</button>
       </div>
       <div>
         <div class="field-label">多来源参考译名（点击直接选用）</div>
-        <div style="display:flex;flex-direction:column;gap:7px" id="drawer-cand-list">${candHtml}</div>
+        <div class="cand-list" id="drawer-cand-list">${candHtml}</div>
       </div>
       ${
         info.tags?.length
@@ -143,7 +145,7 @@ function renderDrawerContent(info, appState) {
     } catch (err) {
       toast(err.message, "err");
       btn.disabled = false;
-      btn.textContent = "联网抓取多源候选";
+      btn.innerHTML = `${icon("refreshCw", 14)}<span>联网抓取多源候选</span>`;
     }
   };
 
@@ -194,7 +196,10 @@ export function renderGamesView(container, appState) {
 
   container.innerHTML = `
     <div class="toolbar">
-      <input id="games-search" class="input search-input" placeholder="搜索游戏名 / 英文 / 拼音 / AppID..." value="${esc(state.search)}" />
+      <div class="search-wrap">
+        <span class="search-icon">${icon("search", 15)}</span>
+        <input id="games-search" class="input search-input" placeholder="搜索游戏名 / 英文 / 拼音 / AppID..." value="${esc(state.search)}" />
+      </div>
       <select id="games-filter" class="select">
         <option value="all" ${state.filter === "all" ? "selected" : ""}>全部游戏</option>
         <option value="missing" ${state.filter === "missing" ? "selected" : ""}>待汉化</option>
@@ -203,9 +208,9 @@ export function renderGamesView(container, appState) {
         <option value="installed" ${state.filter === "installed" ? "selected" : ""}>已安装</option>
         <option value="drifted" ${state.filter === "drifted" ? "selected" : ""}>被 Steam 覆盖</option>
       </select>
-      <div class="segmented" id="games-view-toggle">
-        <button data-mode="cards" class="${state.viewMode === "cards" ? "active" : ""}">卡片</button>
-        <button data-mode="table" class="${state.viewMode === "table" ? "active" : ""}">列表</button>
+      <div class="segmented" id="games-view-toggle" role="group" aria-label="视图切换">
+        <button data-mode="cards" class="${state.viewMode === "cards" ? "active" : ""}">${icon("layoutGrid", 14)}<span>卡片</span></button>
+        <button data-mode="table" class="${state.viewMode === "table" ? "active" : ""}">${icon("list", 14)}<span>列表</span></button>
       </div>
       <div class="toolbar-spacer"></div>
       <label class="checkbox-label" title="写入中文名时同步写入 Steam 原生 sortas 拼音排序键，让库内游戏也按拼音 A-Z 排序">
@@ -214,9 +219,10 @@ export function renderGamesView(container, appState) {
       <label class="checkbox-label" title="写入后把 appinfo 缓存设为只读，防止 Steam 重启覆盖中文名">
         <input type="checkbox" id="chk-lock" ${settings.lock_appinfo ? "checked" : ""} /> 写入后只读锁定
       </label>
-      <button id="btn-fetch-missing" class="btn">一键抓取缺失中文名</button>
+      <button id="btn-fetch-missing" class="btn">${icon("sparkles", 14)}<span>一键抓取缺失中文名</span></button>
       <button id="btn-apply-names" class="btn btn-primary">
-        ${state.selected.size ? `写入选中 (${state.selected.size}) 到 Steam` : "写入全部中文名到 Steam"}
+        ${icon("check", 14)}
+        <span>${state.selected.size ? `写入选中 (${state.selected.size}) 到 Steam` : "写入全部中文名到 Steam"}</span>
       </button>
     </div>
     <div class="scroll-area" id="games-list-host"></div>
@@ -224,7 +230,12 @@ export function renderGamesView(container, appState) {
 
   const host = document.getElementById("games-list-host");
   if (!games.length) {
-    host.innerHTML = `<div class="empty-state">当前筛选条件下没有游戏</div>`;
+    host.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">${icon("inbox", 20)}</div>
+        <h3 class="empty-state-title">没有匹配的游戏</h3>
+        <p class="empty-state-desc">尝试调整搜索关键词或切换筛选条件查看库内全部游戏。</p>
+      </div>`;
   } else if (state.viewMode === "cards") {
     host.innerHTML = `<div class="games-grid">${games
       .map(
@@ -235,8 +246,8 @@ export function renderGamesView(container, appState) {
           <div class="card-title" title="${esc(g.effective_name)}">${esc(g.effective_name)}</div>
           <div class="card-sub" title="${esc(g.original_name)}">${esc(g.original_name)}</div>
           <div class="card-meta">
-            <span>${g.installed ? "已安装" : "未安装"} · ${Math.round((g.playtime_minutes || 0) / 60 * 10) / 10}h</span>
-            <span>#${g.appid}</span>
+            <span>${g.installed ? "已安装" : "未安装"} · ${Math.round(((g.playtime_minutes || 0) / 60) * 10) / 10}h</span>
+            <span class="mono">#${g.appid}</span>
           </div>
         </div>
       </div>`
@@ -244,39 +255,40 @@ export function renderGamesView(container, appState) {
       .join("")}</div>`;
   } else {
     host.innerHTML = `
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th style="width:36px"><input type="checkbox" id="tbl-check-all" /></th>
-            <th style="width:72px">封面</th>
-            <th>当前显示 / 中文名</th>
-            <th>原名</th>
-            <th style="width:110px">状态</th>
-            <th style="width:90px">时长</th>
-            <th style="width:86px">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${games
-            .map(
-              (g) => `
-            <tr class="${state.selected.has(g.appid) ? "selected" : ""}" data-appid="${g.appid}">
-              <td><input type="checkbox" class="row-chk" data-appid="${g.appid}" ${state.selected.has(g.appid) ? "checked" : ""} /></td>
-              <td><img class="row-thumb" src="/api/cover/${g.appid}" loading="lazy" onerror="this.style.visibility='hidden'" /></td>
-              <td style="font-weight:600">${esc(g.effective_name)}</td>
-              <td style="color:var(--text-2)">${esc(g.original_name)}</td>
-              <td>${sourceBadge(g)}</td>
-              <td style="color:var(--text-2)">${Math.round((g.playtime_minutes || 0) / 60 * 10) / 10} 小时</td>
-              <td><button class="btn btn-sm btn-ghost btn-edit-game" data-appid="${g.appid}">编辑</button></td>
-            </tr>`
-            )
-            .join("")}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:36px"><input type="checkbox" id="tbl-check-all" /></th>
+              <th style="width:72px">封面</th>
+              <th>当前显示 / 中文名</th>
+              <th>原名</th>
+              <th style="width:110px">状态</th>
+              <th style="width:92px">时长</th>
+              <th style="width:84px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${games
+              .map(
+                (g) => `
+              <tr class="${state.selected.has(g.appid) ? "selected" : ""}" data-appid="${g.appid}">
+                <td><input type="checkbox" class="row-chk" data-appid="${g.appid}" ${state.selected.has(g.appid) ? "checked" : ""} /></td>
+                <td><img class="row-thumb" src="/api/cover/${g.appid}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" /></td>
+                <td class="row-title">${esc(g.effective_name)}</td>
+                <td class="row-sub">${esc(g.original_name)}</td>
+                <td>${sourceBadge(g)}</td>
+                <td class="row-sub">${Math.round(((g.playtime_minutes || 0) / 60) * 10) / 10} 小时</td>
+                <td><button class="btn btn-sm btn-ghost btn-edit-game" data-appid="${g.appid}">${icon("edit3", 13)}<span>编辑</span></button></td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
     `;
   }
 
-  // Bind controls
   const searchInput = document.getElementById("games-search");
   searchInput.oninput = (e) => {
     state.search = e.target.value;
@@ -323,9 +335,9 @@ export function renderGamesView(container, appState) {
     const dlg = await showDialog({
       title: "确认写入中文名到 Steam",
       bodyHtml: `
-        <p style="margin:0;color:var(--text-1)">
+        <p>
           将自动先备份当前 Steam 缓存，必要时临时重启 Steam 使中文名生效。
-          ${document.getElementById("chk-sortas").checked ? "<br>同时将同步写入 <b>sortas 拼音排序键</b>，让游戏列表按拼音 A-Z 排。" : ""}
+          ${document.getElementById("chk-sortas").checked ? "<br>同时将同步写入 <strong>sortas 拼音排序键</strong>，让游戏列表按拼音 A-Z 排。" : ""}
         </p>`,
       confirmText: "开始写入",
     });
@@ -345,7 +357,6 @@ export function renderGamesView(container, appState) {
     }
   };
 
-  // Card / Row interaction
   host.querySelectorAll(".game-card").forEach((card) => {
     const appid = Number(card.dataset.appid);
     card.onclick = (e) => {

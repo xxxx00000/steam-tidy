@@ -28,6 +28,21 @@ def _resolve_icon_path() -> str | None:
     return None
 
 
+def _detect_windows_bg() -> str:
+    """Match native window flash background with Windows Light/Dark app preference."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "#f7f7f8" if int(val) == 1 else "#0d0d0f"
+    except Exception:
+        return "#f7f7f8"
+
+
 def launch(*, browser_only: bool = False, port: int = 0) -> int:
     _set_windows_app_id()
     backend = AppBackend()
@@ -47,8 +62,8 @@ def launch(*, browser_only: bool = False, port: int = 0) -> int:
                 url=url,
                 width=1380,
                 height=880,
-                min_size=(1060, 680),
-                background_color="#0e141b",
+                min_size=(900, 640),
+                background_color=_detect_windows_bg(),
             )
             webview.start(
                 gui="edgechromium",

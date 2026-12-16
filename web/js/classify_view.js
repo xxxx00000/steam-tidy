@@ -1,4 +1,5 @@
-import { apiGet, apiPost, esc, runTaskModal, showDialog, toast } from "./api.js";
+import { apiGet, apiPost, esc, runTaskModal, showDialog, skeletonCards, toast } from "./api.js";
+import { icon } from "./icons.js";
 
 const state = {
   subTab: "series", // series | genre | studio | playstate | manual
@@ -130,7 +131,7 @@ async function openDeduplicateDialog(appState, rerender) {
   const dlg = await showDialog({
     title: `发现 ${dups.length} 款游戏同时在多个收藏夹中`,
     bodyHtml: `
-      <p style="margin:0 0 10px;color:var(--text-1);font-size:12.5px">
+      <p style="margin-bottom:10px">
         请为每款重复游戏选择要<strong>保留</strong>的收藏夹（已自动优选更合理的系列夹），其余收藏夹中的重复项将被移出，变空的收藏夹会自动删除。
       </p>
       <div class="dup-list">
@@ -138,9 +139,9 @@ async function openDeduplicateDialog(appState, rerender) {
           .map(
             (d) => `
           <div class="dup-row">
-            <div style="min-width:0;flex:1">
-              <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.display_name)}</div>
-              <div style="font-size:11.5px;color:var(--text-2)">当前位于 ${d.collections.length} 个收藏夹</div>
+            <div class="flex-1 truncate">
+              <div class="cand-main truncate">${esc(d.display_name)}</div>
+              <div class="cand-meta">当前位于 ${d.collections.length} 个收藏夹</div>
             </div>
             <select class="select dup-keep-sel" data-appid="${d.appid}" style="max-width:210px">
               ${d.collections
@@ -182,11 +183,16 @@ async function openDeduplicateDialog(appState, rerender) {
 function renderSeriesSubTab(host, appState, rerender) {
   const prev = state.preview;
   if (!prev) {
-    host.innerHTML = `<div class="empty-state">正在分析游戏库系列结构...</div>`;
+    host.innerHTML = skeletonCards(6);
     fetchSeriesPreview()
       .then(rerender)
       .catch((err) => {
-        host.innerHTML = `<div class="empty-state">分析失败：${esc(err.message)}</div>`;
+        host.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">${icon("alertCircle", 20)}</div>
+            <h3 class="empty-state-title">分析游戏系列失败</h3>
+            <p class="empty-state-desc">${esc(err.message)}</p>
+          </div>`;
       });
     return;
   }
@@ -223,7 +229,10 @@ function renderSeriesSubTab(host, appState, rerender) {
       <label class="checkbox-label">
         <input type="checkbox" id="sg-ignore-hidden" ${state.ignoreHidden ? "checked" : ""} /> 忽略已隐藏
       </label>
-      <input id="sg-search" class="input" style="width:160px" placeholder="筛选预览..." value="${esc(state.seriesSearch)}" />
+      <div class="search-wrap">
+        <span class="search-icon">${icon("search", 15)}</span>
+        <input id="sg-search" class="input" style="width:170px" placeholder="筛选预览..." value="${esc(state.seriesSearch)}" />
+      </div>
       <div class="toolbar-spacer"></div>
       <label class="checkbox-label" title="应用后同时把所有收藏夹按拼音首字母排序">
         <input type="checkbox" id="sg-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
@@ -237,28 +246,35 @@ function renderSeriesSubTab(host, appState, rerender) {
       <label class="checkbox-label" title="勾选后将用此方案替换掉 Steam 里原有的全部静态收藏夹（保留动态收藏集和我的最爱）">
         <input type="checkbox" id="sg-replace" ${state.replaceAllStatic ? "checked" : ""} /> 替换全部旧静态夹
       </label>
-      <button id="sg-apply" class="btn btn-primary">应用分组到 Steam (${(prev.series?.length || 0) + (prev.standalone?.length || 0)})</button>
+      <button id="sg-apply" class="btn btn-primary">
+        ${icon("check", 14)}
+        <span class="tabular">应用分组到 Steam (${(prev.series?.length || 0) + (prev.standalone?.length || 0)})</span>
+      </button>
     </div>
 
     <div class="scroll-area">
       ${
         st.needs_zh_count > 0
           ? `<div class="banner banner-warn">
-              <div>
-                <strong>发现 ${st.needs_zh_count} 个分组当前为英文名称</strong>
-                <span style="margin-left:8px;opacity:0.9">为保证收藏夹全中文，建议先一键抓取缺失游戏中文名，再生成分组。</span>
+              <div class="banner-body">
+                ${icon("alertCircle", 15)}
+                <strong>发现 <span class="tabular">${st.needs_zh_count}</span> 个分组当前为英文名称</strong>
+                <span>为保证收藏夹全中文，建议先一键抓取缺失游戏中文名，再生成分组。</span>
               </div>
-              <button id="sg-go-translate" class="btn btn-sm btn-warn">立即一键汉化缺失游戏</button>
+              <button id="sg-go-translate" class="btn btn-sm btn-warn">${icon("sparkles", 13)}<span>一键汉化缺失游戏</span></button>
             </div>`
           : `<div class="banner banner-info">
-              <div>共识别 <strong>${st.series_count || 0}</strong> 个游戏系列收藏夹（含 ${st.series_games || 0} 款游戏）与 <strong>${st.standalone_count || 0}</strong> 个独立游戏收藏夹。${state.seriesExclusive ? "已开启互斥防重：旧夹会自动同步移出并清理空夹。" : ""}</div>
-              ${Object.keys(state.overrides).length ? `<button id="sg-reset-ov" class="btn btn-sm btn-ghost">重置手动微调</button>` : ""}
+              <div class="banner-body">
+                ${icon("check", 15)}
+                <span>已全中文命名：识别 <strong class="tabular">${st.series_count || 0}</strong> 个系列夹（<span class="tabular">${st.series_games || 0}</span> 款）与 <strong class="tabular">${st.standalone_count || 0}</strong> 个独立夹。${state.seriesExclusive ? "已开启互斥防重。" : ""}</span>
+              </div>
+              ${Object.keys(state.overrides).length ? `<button id="sg-reset-ov" class="btn btn-sm btn-ghost">${icon("rotateCcw", 13)}<span>重置微调</span></button>` : ""}
             </div>`
       }
 
       <div class="section-heading">
-        <span>系列收藏夹（含库内单作系列 · 共 ${seriesList.length} 个）</span>
-        <span style="font-size:12px;color:var(--text-2);font-weight:400">可直接编辑系列名，或点击游戏标签上的 × 将其拆出为独立游戏</span>
+        <span class="tabular">系列收藏夹（含库内单作系列 · ${seriesList.length}）</span>
+        <span class="section-hint">可直接修改系列名，或点击游戏标签移除按钮将其拆出为独立游戏</span>
       </div>
       <div class="series-grid">
         ${
@@ -271,14 +287,14 @@ function renderSeriesSubTab(host, appState, rerender) {
               <input class="series-name-input" data-sidx="${idx}" value="${esc(grp.name)}" />
               <span class="pill pill-accent">${grp.count} 款</span>
             </div>
-            <div style="font-size:11.5px;color:var(--text-2)">${esc(grp.reason)}</div>
+            <div class="series-reason">${esc(grp.reason)}</div>
             <div class="chip-list">
               ${grp.games
                 .map(
                   (g) => `
                 <span class="game-chip" title="${esc(g.original_name)}">
                   <span>${esc(g.display_name)}</span>
-                  <button data-split-appid="${g.appid}" data-split-name="${esc(g.display_name)}" title="拆出为独立游戏收藏夹">×</button>
+                  <button data-split-appid="${g.appid}" data-split-name="${esc(g.display_name)}" title="拆出为独立游戏收藏夹" aria-label="拆出">${icon("x", 12)}</button>
                 </span>`
                 )
                 .join("")}
@@ -286,7 +302,10 @@ function renderSeriesSubTab(host, appState, rerender) {
           </div>`
                 )
                 .join("")
-            : `<div class="empty-state" style="grid-column:1/-1">未识别出系列游戏</div>`
+            : `<div class="empty-state" style="grid-column:1/-1">
+                <div class="empty-state-icon">${icon("inbox", 20)}</div>
+                <h3 class="empty-state-title">未识别出系列游戏</h3>
+              </div>`
         }
       </div>
 
@@ -294,8 +313,8 @@ function renderSeriesSubTab(host, appState, rerender) {
         state.standaloneMode === "own_name"
           ? `
         <div class="section-heading" style="margin-top:22px">
-          <span>独立游戏收藏夹（以自身中文名命名 · 共 ${soloList.length} 个）</span>
-          <span style="font-size:12px;color:var(--text-2);font-weight:400">可点击“并入”将漏网游戏归入任意系列</span>
+          <span class="tabular">独立游戏收藏夹（以自身中文名命名 · ${soloList.length}）</span>
+          <span class="section-hint">点击「并入」可将漏网游戏归入任意系列</span>
         </div>
         <div class="standalone-grid">
           ${soloList
@@ -451,7 +470,7 @@ function renderSeriesSubTab(host, appState, rerender) {
     const dlg = await showDialog({
       title: "确认写入自动分组到 Steam",
       bodyHtml: `
-        <p style="margin:0;color:var(--text-1)">
+        <p>
           即将写入 <strong>${allGroups.length}</strong> 个收藏夹到 Steam
           （${state.replaceAllStatic ? "替换全部旧静态收藏夹" : state.seriesExclusive ? "互斥防重模式：自动从旧夹移出并清理空夹" : "合并模式"}
           ${state.autoSort ? "，并联动按拼音首字母排序" : ""}）。<br><br>
@@ -480,14 +499,19 @@ function renderSeriesSubTab(host, appState, rerender) {
   };
 }
 
-function renderGroupPreviewCards(groups, emptyHint, rerender) {
+function renderGroupPreviewCards(groups, emptyTitle, emptyDesc) {
   if (!groups.length) {
-    return `<div class="empty-state">${esc(emptyHint)}</div>`;
+    return `
+      <div class="empty-state">
+        <div class="empty-state-icon">${icon("layers", 20)}</div>
+        <h3 class="empty-state-title">${esc(emptyTitle)}</h3>
+        <p class="empty-state-desc">${esc(emptyDesc)}</p>
+      </div>`;
   }
   return `
     <div class="section-heading">
-      <span>预览收藏夹（共 ${groups.length} 个）</span>
-      <span style="font-size:12px;color:var(--text-2);font-weight:400">可修改收藏夹中文名，或点击游戏上的 × 将其从本次预览中剔除</span>
+      <span class="tabular">预览收藏夹（${groups.length}）</span>
+      <span class="section-hint">可修改收藏夹中文名，或点击游戏标签移除按钮从本次预览剔除</span>
     </div>
     <div class="series-grid">
       ${groups
@@ -498,7 +522,7 @@ function renderGroupPreviewCards(groups, emptyHint, rerender) {
             <input class="series-name-input scheme-grp-name" data-gidx="${gIdx}" value="${esc(grp.name)}" />
             <span class="pill pill-accent">${grp.count} 款</span>
           </div>
-          <div style="font-size:11.5px;color:var(--text-2)">${esc(grp.reason)}</div>
+          <div class="series-reason">${esc(grp.reason)}</div>
           <div class="chip-list">
             ${grp.games
               .slice(0, 40)
@@ -506,11 +530,11 @@ function renderGroupPreviewCards(groups, emptyHint, rerender) {
                 (g) => `
               <span class="game-chip" title="${esc(g.original_name)}">
                 <span>${esc(g.display_name)}</span>
-                <button class="scheme-rem-game" data-gidx="${gIdx}" data-aid="${g.appid}" title="从此收藏夹预览移除">×</button>
+                <button class="scheme-rem-game" data-gidx="${gIdx}" data-aid="${g.appid}" title="从此收藏夹预览移除" aria-label="移除">${icon("x", 12)}</button>
               </span>`
               )
               .join("")}
-            ${grp.games.length > 40 ? `<span class="pill">…其余 ${grp.games.length - 40} 款</span>` : ""}
+            ${grp.games.length > 40 ? `<span class="pill">其余 ${grp.games.length - 40} 款</span>` : ""}
           </div>
         </div>`
         )
@@ -549,7 +573,7 @@ async function applySchemeGroups(groups, { exclusive, replaceAll, autoSort, pref
   const dlg = await showDialog({
     title: `确认写入「${label}」方案到 Steam`,
     bodyHtml: `
-      <p style="margin:0;color:var(--text-1)">
+      <p>
         即将写入 <strong>${valid.length}</strong> 个收藏夹到 Steam
         （${replaceAll ? "替换全部旧静态收藏夹" : exclusive ? "互斥模式：自动将相关游戏从其他旧夹移出并清理空夹" : "追加到新收藏夹（保留已有其他收藏夹）"}
         ${autoSort ? "，并联动首字母排序" : ""}）。
@@ -578,11 +602,16 @@ async function applySchemeGroups(groups, { exclusive, replaceAll, autoSort, pref
 function renderGenreSubTab(host, appState, rerender) {
   const prev = state.genrePreview;
   if (!prev) {
-    host.innerHTML = `<div class="empty-state">正在统计库内游戏类型与标签...</div>`;
+    host.innerHTML = skeletonCards(6);
     fetchGenrePreview()
       .then(rerender)
       .catch((err) => {
-        host.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+        host.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">${icon("alertCircle", 20)}</div>
+            <h3 class="empty-state-title">加载游戏类型失败</h3>
+            <p class="empty-state-desc">${esc(err.message)}</p>
+          </div>`;
       });
     return;
   }
@@ -600,10 +629,10 @@ function renderGenreSubTab(host, appState, rerender) {
         <option value="genres" ${state.genreSource === "genres" ? "selected" : ""}>仅 Steam 官方流派</option>
         <option value="tags" ${state.genreSource === "tags" ? "selected" : ""}>仅 Steam 商店标签</option>
       </select>
-      <button id="gn-primary-all" class="btn ${state.genreExclusivePrimary && !state.genreSelected.length ? "btn-primary" : ""}">
-        按主类型一键全分（互斥）
+      <button id="gn-primary-all" class="btn">
+        ${icon("sparkles", 14)}<span>按主类型一键全分（互斥）</span>
       </button>
-      <button id="gn-clear" class="btn btn-ghost">清空已选类型</button>
+      <button id="gn-clear" class="btn btn-ghost">清空已选</button>
       <label class="checkbox-label" title="勾选后每款游戏只保留在当前新建的类型夹中，会从其他旧夹移出">
         <input type="checkbox" id="gn-exclusive-apply" ${state.genreExclusiveApply ? "checked" : ""} /> 互斥防重
       </label>
@@ -612,7 +641,8 @@ function renderGenreSubTab(host, appState, rerender) {
         <input type="checkbox" id="gn-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
       </label>
       <button id="gn-apply" class="btn btn-primary" ${groups.length ? "" : "disabled"}>
-        写入选中类型收藏夹 (${groups.length})
+        ${icon("check", 14)}
+        <span class="tabular">写入类型收藏夹 (${groups.length})</span>
       </button>
     </div>
 
@@ -620,10 +650,13 @@ function renderGenreSubTab(host, appState, rerender) {
       <div class="facet-panel">
         <div class="facet-panel-head">
           <div>
-            <strong>选择游戏类型（点击任一类型即可把同类型游戏收集进一个收藏夹，可单选或多选）</strong>
-            <span style="font-size:12px;color:var(--text-2);margin-left:8px">已选 ${state.genreSelected.length} 个类型</span>
+            <strong>选择游戏类型（点击任一类型即可把同类型游戏收进一个收藏夹）</strong>
+            <span class="muted tabular" style="margin-left:8px">已选 ${state.genreSelected.length} 个类型</span>
           </div>
-          <input id="gn-search" class="input" style="width:200px" placeholder="搜索类型（如 动作、类魂、肉鸽）..." value="${esc(state.genreSearch)}" />
+          <div class="search-wrap">
+            <span class="search-icon">${icon("search", 15)}</span>
+            <input id="gn-search" class="input" style="width:220px" placeholder="搜索类型（动作、类魂、肉鸽）..." value="${esc(state.genreSearch)}" />
+          </div>
         </div>
         <div class="facet-grid">
           ${facets
@@ -641,8 +674,8 @@ function renderGenreSubTab(host, appState, rerender) {
 
       ${renderGroupPreviewCards(
         groups,
-        "请在上方点击一个或多个游戏类型（例如「动作」「角色扮演」「类魂」），或点击「按主类型一键全分（互斥）」生成预览。",
-        rerender
+        "尚未选择游戏类型",
+        "请在上方点击一个或多个游戏类型（如「动作」「角色扮演」「类魂」），或点击「按主类型一键全分（互斥）」生成预览。"
       )}
     </div>
   `;
@@ -713,11 +746,16 @@ function renderGenreSubTab(host, appState, rerender) {
 function renderStudioSubTab(host, appState, rerender) {
   const prev = state.studioPreview;
   if (!prev) {
-    host.innerHTML = `<div class="empty-state">正在读取发行商与开发商信息...</div>`;
+    host.innerHTML = skeletonCards(6);
     fetchStudioPreview()
       .then(rerender)
       .catch((err) => {
-        host.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+        host.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">${icon("alertCircle", 20)}</div>
+            <h3 class="empty-state-title">加载游戏厂商失败</h3>
+            <p class="empty-state-desc">${esc(err.message)}</p>
+          </div>`;
       });
     return;
   }
@@ -740,7 +778,7 @@ function renderStudioSubTab(host, appState, rerender) {
         <option value="3" ${state.studioMinCount === 3 ? "selected" : ""}>自动仅显示 ≥3 款游戏的厂商</option>
         <option value="1" ${state.studioMinCount === 1 ? "selected" : ""}>显示全部厂商（含 1 款）</option>
       </select>
-      <button id="st-clear" class="btn btn-ghost">清空指定（自动全部分组）</button>
+      <button id="st-clear" class="btn btn-ghost">清空指定（自动全分）</button>
       <label class="checkbox-label">
         <input type="checkbox" id="st-exclusive" ${state.studioExclusiveApply ? "checked" : ""} /> 互斥防重
       </label>
@@ -749,7 +787,8 @@ function renderStudioSubTab(host, appState, rerender) {
         <input type="checkbox" id="st-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
       </label>
       <button id="st-apply" class="btn btn-primary" ${groups.length ? "" : "disabled"}>
-        写入厂商收藏夹 (${groups.length})
+        ${icon("check", 14)}
+        <span class="tabular">写入厂商收藏夹 (${groups.length})</span>
       </button>
     </div>
 
@@ -757,12 +796,15 @@ function renderStudioSubTab(host, appState, rerender) {
       <div class="facet-panel">
         <div class="facet-panel-head">
           <div>
-            <strong>可点击指定要建夹的游戏厂商（不选则自动为所有满足数量阈值的厂商建夹）</strong>
-            <span style="font-size:12px;color:var(--text-2);margin-left:8px">
-              ${state.studioSelected.length ? `已指定 ${state.studioSelected.length} 家厂商` : "当前：自动模式"}
+            <strong>可点击指定要建夹的游戏厂商（不选则自动为满足数量阈值的厂商建夹）</strong>
+            <span class="muted tabular" style="margin-left:8px">
+              ${state.studioSelected.length ? `已指定 ${state.studioSelected.length} 家` : "当前：自动模式"}
             </span>
           </div>
-          <input id="st-search" class="input" style="width:200px" placeholder="搜索厂商（育碧、卡普空、SE...）..." value="${esc(state.studioSearch)}" />
+          <div class="search-wrap">
+            <span class="search-icon">${icon("search", 15)}</span>
+            <input id="st-search" class="input" style="width:220px" placeholder="搜索厂商（育碧、卡普空、SE...）" value="${esc(state.studioSearch)}" />
+          </div>
         </div>
         <div class="facet-grid">
           ${facets
@@ -780,8 +822,8 @@ function renderStudioSubTab(host, appState, rerender) {
 
       ${renderGroupPreviewCards(
         groups,
-        "当前筛选下没有满足数量的厂商，可调低数量门槛或直接点击上方厂商标签。",
-        rerender
+        "当前筛选下没有满足数量的厂商",
+        "可调低数量门槛，或直接在上方点击想要建夹的厂商标签。"
       )}
     </div>
   `;
@@ -850,11 +892,16 @@ function renderStudioSubTab(host, appState, rerender) {
 function renderPlaystateSubTab(host, appState, rerender) {
   const prev = state.playstatePreview;
   if (!prev) {
-    host.innerHTML = `<div class="empty-state">正在统计安装状态与游玩时长...</div>`;
+    host.innerHTML = skeletonCards(4);
     fetchPlaystatePreview()
       .then(rerender)
       .catch((err) => {
-        host.innerHTML = `<div class="empty-state">加载失败：${esc(err.message)}</div>`;
+        host.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">${icon("alertCircle", 20)}</div>
+            <h3 class="empty-state-title">加载游玩状态失败</h3>
+            <p class="empty-state-desc">${esc(err.message)}</p>
+          </div>`;
       });
     return;
   }
@@ -873,7 +920,8 @@ function renderPlaystateSubTab(host, appState, rerender) {
         <input type="checkbox" id="ps-autosort" ${state.autoSort ? "checked" : ""} /> 联动首字母排序
       </label>
       <button id="ps-apply" class="btn btn-primary" ${groups.length ? "" : "disabled"}>
-        写入游玩状态收藏夹 (${groups.length})
+        ${icon("check", 14)}
+        <span class="tabular">写入游玩状态收藏夹 (${groups.length})</span>
       </button>
     </div>
 
@@ -895,7 +943,7 @@ function renderPlaystateSubTab(host, appState, rerender) {
         </div>
       </div>
 
-      ${renderGroupPreviewCards(groups, "暂无符合条件的游玩状态分组", rerender)}
+      ${renderGroupPreviewCards(groups, "暂无符合条件的游玩状态分组", "请调整筛选选项重试。")}
     </div>
   `;
 
@@ -978,10 +1026,10 @@ function renderManualSubTab(host, appState, rerender) {
     <div class="split-pane">
       <aside class="col-sidebar">
         <div class="col-sidebar-head">
-          <button id="mc-new" class="btn btn-sm btn-primary">+ 新建夹</button>
-          <button id="mc-zh-names" class="btn btn-sm" title="把英文收藏夹名称智能建议为中文">汉化夹名</button>
-          <button id="mc-clean-empty" class="btn btn-sm btn-ghost" title="删除游戏数为 0 的空收藏夹">清空气夹</button>
-          <button id="mc-merge" class="btn btn-sm btn-ghost" title="将两个收藏夹合并为一个">合并</button>
+          <button id="mc-new" class="btn btn-sm">${icon("plus", 13)}<span>新建夹</span></button>
+          <button id="mc-zh-names" class="btn btn-sm btn-ghost" title="把英文收藏夹名称智能建议为中文">${icon("languages", 13)}<span>汉化</span></button>
+          <button id="mc-clean-empty" class="btn btn-sm btn-ghost" title="删除游戏数为 0 的空收藏夹">${icon("trash2", 13)}<span>清空气夹</span></button>
+          <button id="mc-merge" class="btn btn-sm btn-ghost" title="将两个收藏夹合并为一个">${icon("gitMerge", 13)}<span>合并</span></button>
         </div>
         <div class="col-list" id="mc-col-list">
           <div class="col-item ${state.activeCol === "__all__" ? "active" : ""}" data-col="__all__">
@@ -992,7 +1040,7 @@ function renderManualSubTab(host, appState, rerender) {
             <span class="col-item-name">未分类游戏</span>
             <span class="pill pill-amber">${uncatCount}</span>
           </div>
-          <div style="height:1px;background:var(--border);margin:6px 4px"></div>
+          <div class="col-divider"></div>
           ${draftCols
             .map(
               (c) => `
@@ -1000,8 +1048,8 @@ function renderManualSubTab(host, appState, rerender) {
               <span class="col-item-name" title="${esc(c.name)}">${esc(c.name)}</span>
               <span class="pill">${c.appids.length}</span>
               <div class="col-item-actions">
-                <button class="col-mini-btn" data-ren="${esc(c.id)}" title="重命名">改</button>
-                <button class="col-mini-btn" data-del="${esc(c.id)}" title="删除">删</button>
+                <button class="col-mini-btn" data-ren="${esc(c.id)}" title="重命名" aria-label="重命名">${icon("edit3", 12)}</button>
+                <button class="col-mini-btn" data-del="${esc(c.id)}" title="删除" aria-label="删除">${icon("trash2", 12)}</button>
               </div>
             </div>`
             )
@@ -1011,19 +1059,23 @@ function renderManualSubTab(host, appState, rerender) {
 
       <div class="classify-main">
         <div class="toolbar">
-          <input id="mc-search" class="input" style="width:210px" placeholder="搜索游戏..." value="${esc(state.manualSearch)}" />
+          <div class="search-wrap">
+            <span class="search-icon">${icon("search", 15)}</span>
+            <input id="mc-search" class="input" style="width:200px" placeholder="搜索游戏..." value="${esc(state.manualSearch)}" />
+          </div>
           <select id="mc-filter" class="select">
             <option value="all" ${state.manualFilter === "all" ? "selected" : ""}>全部状态</option>
             <option value="installed" ${state.manualFilter === "installed" ? "selected" : ""}>仅已安装</option>
             <option value="unplayed" ${state.manualFilter === "unplayed" ? "selected" : ""}>从未玩过 (0h)</option>
             <option value="uncat" ${state.manualFilter === "uncat" ? "selected" : ""}>仅未分类</option>
           </select>
-          <button id="mc-select-all" class="btn btn-sm btn-ghost">全选当前 (${visibleGames.length})</button>
+          <button id="mc-select-all" class="btn btn-sm btn-ghost tabular">全选当前 (${visibleGames.length})</button>
           <button id="mc-clear-sel" class="btn btn-sm btn-ghost ${state.selectedGames.size ? "" : "hidden"}">清空选择</button>
           <div class="toolbar-spacer"></div>
-          ${state.dirty ? `<button id="mc-discard" class="btn btn-sm btn-ghost">撤销草稿</button>` : ""}
+          ${state.dirty ? `<button id="mc-discard" class="btn btn-sm btn-ghost">${icon("rotateCcw", 13)}<span>撤销草稿</span></button>` : ""}
           <button id="mc-save" class="btn ${state.dirty ? "btn-primary" : ""}" ${state.dirty ? "" : "disabled"}>
-            ${state.dirty ? "保存变更到 Steam *" : "无待保存变更"}
+            ${icon("check", 14)}
+            <span>${state.dirty ? "保存变更到 Steam *" : "无待保存变更"}</span>
           </button>
         </div>
 
@@ -1033,14 +1085,15 @@ function renderManualSubTab(host, appState, rerender) {
               ? `<div class="games-grid">${visibleGames
                   .map((g) => {
                     const cols = gameToCols.get(g.appid) || [];
+                    const isSel = state.selectedGames.has(g.appid);
                     return `
-                  <div class="game-card ${state.selectedGames.has(g.appid) ? "selected" : ""}"
+                  <div class="game-card ${isSel ? "selected" : ""}"
                        draggable="true" data-appid="${g.appid}">
-                    <div class="cover-box" style="height:88px">
+                    <div class="cover-box cover-box-compact">
                       <img src="/api/cover/${g.appid}" loading="lazy" alt=""
                            onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
                       <div class="cover-fallback" style="display:none">${esc(g.effective_name.slice(0, 2))}</div>
-                      <div class="card-check">${state.selectedGames.has(g.appid) ? "✓" : ""}</div>
+                      <div class="card-check">${isSel ? icon("check", 13) : ""}</div>
                     </div>
                     <div class="card-body">
                       <div class="card-title" title="${esc(g.effective_name)}">${esc(g.effective_name)}</div>
@@ -1059,7 +1112,11 @@ function renderManualSubTab(host, appState, rerender) {
                   </div>`;
                   })
                   .join("")}</div>`
-              : `<div class="empty-state">此视图下暂无游戏（提示：选中游戏后可直接拖拽到左侧任意收藏夹）</div>`
+              : `<div class="empty-state">
+                  <div class="empty-state-icon">${icon("inbox", 20)}</div>
+                  <h3 class="empty-state-title">此视图下暂无游戏</h3>
+                  <p class="empty-state-desc">选中右侧任意游戏卡片后，可直接拖拽到左侧收藏夹快速归类。</p>
+                </div>`
           }
         </div>
 
@@ -1067,8 +1124,8 @@ function renderManualSubTab(host, appState, rerender) {
           state.selectedGames.size
             ? `
           <div class="floating-bar">
-            <strong>已选 ${state.selectedGames.size} 款游戏</strong>
-            <span style="color:var(--text-2);font-size:12px">可直接拖到左侧收藏夹，或快速归类：</span>
+            <strong class="tabular">已选 ${state.selectedGames.size} 款游戏</strong>
+            <span class="muted">可直接拖到左侧收藏夹，或快速归类：</span>
             <select id="mc-target-col" class="select">
               ${draftCols.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}
             </select>
@@ -1332,7 +1389,7 @@ function renderManualSubTab(host, appState, rerender) {
   document.getElementById("mc-save").onclick = async () => {
     const dlg = await showDialog({
       title: "确认保存收藏夹变更到 Steam",
-      bodyHtml: `<p style="margin:0;color:var(--text-1)">将一次性备份并同步你的收藏夹修改到 Steam（删除 ${state.deletedIds.size} 个，保留/更新 ${draftCols.length} 个）。</p>`,
+      bodyHtml: `<p>将一次性备份并同步你的收藏夹修改到 Steam（删除 ${state.deletedIds.size} 个，保留/更新 ${draftCols.length} 个）。</p>`,
       confirmText: "立即保存",
     });
     if (!dlg) return;
@@ -1363,8 +1420,8 @@ export function renderClassifyView(container, appState) {
   const dupCount = Number(appState.data?.stats?.duplicate_games || 0);
 
   container.innerHTML = `
-    <div class="toolbar" style="padding-top:9px;padding-bottom:9px">
-      <div class="segmented" id="classify-subtabs">
+    <div class="toolbar toolbar-compact">
+      <div class="segmented" id="classify-subtabs" role="group" aria-label="分类方案">
         <button data-sub="series" class="${state.subTab === "series" ? "active" : ""}">按系列 + 单作</button>
         <button data-sub="genre" class="${state.subTab === "genre" ? "active" : ""}">按游戏类型</button>
         <button data-sub="studio" class="${state.subTab === "studio" ? "active" : ""}">按游戏厂商</button>
@@ -1374,11 +1431,11 @@ export function renderClassifyView(container, appState) {
       <div class="toolbar-spacer"></div>
       ${
         dupCount > 0
-          ? `<button id="btn-dedup-cols" class="btn btn-sm btn-warn">去重清理 (${dupCount} 款重复)</button>`
+          ? `<button id="btn-dedup-cols" class="btn btn-sm btn-warn">${icon("alertCircle", 13)}<span class="tabular">去重清理 (${dupCount})</span></button>`
           : ""
       }
     </div>
-    <div id="classify-host" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden"></div>
+    <div id="classify-host" class="classify-host"></div>
   `;
 
   const host = document.getElementById("classify-host");

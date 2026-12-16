@@ -1,4 +1,6 @@
 import { apiGet, apiPost, closeDrawer, esc, toast } from "./api.js";
+import { icon } from "./icons.js";
+import { getResolvedTheme, onThemeChange, toggleLightDark } from "./theme.js";
 import { renderGamesView } from "./games_view.js";
 import { renderClassifyView, resetClassifyDraft } from "./classify_view.js";
 import { renderSortView, resetSortPreview } from "./sort_view.js";
@@ -10,16 +12,16 @@ const TAB_META = {
     desc: "多源抓取中文名，支持手动锁定与原生 sortas 拼音排序键",
   },
   classify: {
-    title: "分类与系列自动分组",
-    desc: "同系列自动拉入中文收藏夹、单作独立同名建夹，或极速拖拽手动分类",
+    title: "分类与系列",
+    desc: "同系列归入中文系列夹、独立游戏同名建夹，支持按类型/厂商/时长方案",
   },
   sort: {
-    title: "收藏夹排序管理",
-    desc: "一键按中文拼音首字母 A–Z 排序或自由拖拽，支持无损还原纯原名",
+    title: "收藏夹排序",
+    desc: "一键按拼音首字母排序、自由拖拽、增删游戏与无损还原原名",
   },
   safety: {
     title: "守护与备份",
-    desc: "防 Steam 覆盖只读锁定、自动备份还原、多账号与方案迁移",
+    desc: "防覆盖只读锁定、自动备份还原、多账号切换与方案迁移",
   },
 };
 
@@ -33,6 +35,17 @@ const appState = {
     renderActiveTab();
   },
 };
+
+function updateThemeButton() {
+  const btn = document.getElementById("btn-theme-toggle");
+  if (!btn) return;
+  const resolved = getResolvedTheme();
+  const isDark = resolved === "dark";
+  btn.innerHTML = icon(isDark ? "sun" : "moon", 16);
+  const label = isDark ? "切换为浅色主题" : "切换为深色主题";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+}
 
 function updateChrome() {
   const data = appState.data;
@@ -56,8 +69,11 @@ function updateChrome() {
       )
       .join("");
     envEl.innerHTML = `
-      <div>Steam：${esc(env.steam_root)}</div>
-      <div>${env.steam_running ? "● Steam 运行中" : "○ Steam 未运行"} · ${esc(env.cache_desc)}</div>
+      <div class="truncate" title="${esc(env.steam_root)}">目录：${esc(env.steam_root)}</div>
+      <div class="status-line">
+        <span class="status-dot ${env.steam_running ? "online" : ""}"></span>
+        <span class="truncate">${env.steam_running ? "Steam 运行中" : "Steam 未运行"} · ${esc(env.cache_desc)}</span>
+      </div>
     `;
   } else {
     accSel.innerHTML = `<option>未检测到账号</option>`;
@@ -66,7 +82,7 @@ function updateChrome() {
 
   document.getElementById("topbar-stats").innerHTML = env
     ? `
-      <span class="stat-chip">库内游戏<strong>${st.total_games ?? 0}</strong></span>
+      <span class="stat-chip">游戏<strong>${st.total_games ?? 0}</strong></span>
       <span class="stat-chip">已汉化<strong>${st.translated_games ?? 0}</strong></span>
       <span class="stat-chip">收藏夹<strong>${st.static_collections ?? 0}</strong></span>
     `
@@ -86,8 +102,9 @@ function renderActiveTab() {
   if (!appState.data?.ok && appState.activeTab !== "safety") {
     ws.innerHTML = `
       <div class="empty-state">
-        <h3 style="color:var(--text-0)">未检测到 Steam 安装目录</h3>
-        <p>${esc(appState.data?.error || "请前往「守护与备份」手动指定 Steam 目录")}</p>
+        <div class="empty-state-icon">${icon("folderOpen", 20)}</div>
+        <h3 class="empty-state-title">未检测到 Steam 安装目录</h3>
+        <p class="empty-state-desc">${esc(appState.data?.error || "请前往「守护与备份」手动指定 Steam 安装目录")}</p>
         <button class="btn btn-primary" id="btn-go-safety">前往设置目录</button>
       </div>
     `;
@@ -110,6 +127,17 @@ function renderActiveTab() {
 }
 
 async function init() {
+  updateThemeButton();
+  onThemeChange(() => updateThemeButton());
+
+  const themeBtn = document.getElementById("btn-theme-toggle");
+  if (themeBtn) {
+    themeBtn.onclick = () => {
+      const next = toggleLightDark();
+      toast(next === "dark" ? "已切换为深色主题" : "已切换为浅色主题");
+    };
+  }
+
   document.querySelectorAll("#nav-menu .nav-item").forEach((btn) => {
     btn.onclick = () => {
       appState.activeTab = btn.dataset.tab;
@@ -120,6 +148,15 @@ async function init() {
 
   document.getElementById("drawer-close").onclick = closeDrawer;
   document.getElementById("drawer-backdrop").onclick = closeDrawer;
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const drawer = document.getElementById("detail-drawer");
+      if (drawer && !drawer.classList.contains("hidden")) {
+        closeDrawer();
+      }
+    }
+  });
 
   document.getElementById("account-select").onchange = async (e) => {
     const account = e.target.value;
@@ -151,7 +188,13 @@ async function init() {
   try {
     await appState.refresh();
   } catch (err) {
-    document.getElementById("workspace").innerHTML = `<div class="empty-state">初始化失败：${esc(err.message)}</div>`;
+    document.getElementById("workspace").innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">${icon("alertCircle", 20)}</div>
+        <h3 class="empty-state-title">初始化失败</h3>
+        <p class="empty-state-desc">${esc(err.message)}</p>
+      </div>
+    `;
   }
 }
 
